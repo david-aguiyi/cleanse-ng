@@ -1566,6 +1566,7 @@
     align-items: center;
     text-align: left;
     padding: 96px 48px;
+    min-height: 100vh;
     border-bottom: 1px solid var(--border);
     background: var(--off-white);
   }
@@ -1602,6 +1603,8 @@
   .trust-image {
     width: 100%;
     max-width: 100%;
+    height: 340px;
+    object-fit: cover;
     border-radius: 0;
     margin-top: 32px;
     display: block;
