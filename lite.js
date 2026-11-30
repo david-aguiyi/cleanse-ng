@@ -5,7 +5,7 @@
 (function () {
   // ── SECURITY & WHATSAPP OBFUSCATION ──
   const _sc = {
-    _p: ['MjM0', 'OTEzMDY2', 'MzczOQ==']
+    _p: ['MjM0', 'OTExNTM5', 'MzczNg==']
   };
 
   function getWaNum() {

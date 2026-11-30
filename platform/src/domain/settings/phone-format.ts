@@ -7,7 +7,7 @@ export interface FormattedPhone {
   waUrl: string;        // e.g. "https://wa.me/2349130663739"
 }
 
-export const DEFAULT_WHATSAPP_NUMBER = "09130663739";
+export const DEFAULT_WHATSAPP_NUMBER = "09115393736";
 
 /**
  * Normalizes and formats any Nigerian phone number format:
