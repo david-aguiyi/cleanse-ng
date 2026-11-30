@@ -2802,3 +2802,24 @@ if (document.readyState === 'loading') {
   initHeroSlideshow();
 }
 
+
+// ═══════════════════════════════════════
+// SLOW ZOOM REVEAL FOR IMAGES
+// ═══════════════════════════════════════
+(function () {
+  var imgs = document.querySelectorAll('.img-zoom');
+  if (!imgs.length) return;
+  if (!('IntersectionObserver' in window)) {
+    imgs.forEach(function (img) { img.classList.add('is-visible'); });
+    return;
+  }
+  var observer = new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      if (entry.isIntersecting) {
+        entry.target.classList.add('is-visible');
+        observer.unobserve(entry.target);
+      }
+    });
+  }, { threshold: 0.15 });
+  imgs.forEach(function (img) { observer.observe(img); });
+})();
