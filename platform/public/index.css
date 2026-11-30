@@ -211,7 +211,8 @@
   /* Room for each swoosh below its phrase, reserved up front (in em, so it
      holds at every size) so nothing shifts when the script adds the swoosh. */
   .hero h1 [data-swoosh] { padding-bottom: 0.48em; }
-  .problem-left h2 [data-swoosh] { padding-bottom: 0.33em; }
+  .problem-left h2 [data-swoosh],
+  .trust-heading [data-swoosh] { padding-bottom: 0.33em; }
   .testimonials h2 [data-swoosh] { padding-bottom: 0.19em; }
   .final-cta h2 [data-swoosh] { padding-bottom: 0.67em; }
   .pricing-header [data-swoosh] { padding-bottom: 0.5em; }
@@ -1577,19 +1578,19 @@
   }
   .trust-heading {
     font-family: var(--font-header);
-    font-size: clamp(32px, 4.5vw, 56px);
+    font-size: clamp(32px, 3.5vw, 52px);
     font-weight: 700;
+    color: var(--deep-purple);
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+  }
+  .trust-heading em {
+    font-style: italic;
     color: var(--primary-purple);
-    line-height: 1.25;
-    letter-spacing: -0.025em;
   }
   .trust-line {
     display: block;
     word-break: break-word;
-  }
-  .trust-heading .trust-green {
-    color: var(--neon-green) !important;
-    margin-top: 12px;
   }
   .trust-content p {
     font-size: 17.5px;
@@ -2637,10 +2638,6 @@
   @media (max-width: 768px) {
     .trust {
       padding: 56px 20px;
-    }
-    .trust-heading {
-      font-size: clamp(28px, 8.2vw, 40px);
-      letter-spacing: -0.04em;
     }
     .pricing-header .stacked-heading {
       font-size: clamp(28px, 8.2vw, 40px);
