@@ -1599,6 +1599,13 @@
     max-width: 620px;
     font-weight: 400;
   }
+  .trust-image {
+    width: 100%;
+    max-width: 100%;
+    border-radius: 0;
+    margin-top: 32px;
+    display: block;
+  }
   .trust-content p.trust-signoff {
     font-family: var(--font-header);
     font-size: clamp(14.5px, 4.2vw, 26px);
