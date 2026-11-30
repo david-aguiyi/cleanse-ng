@@ -1561,10 +1561,10 @@
   /* ── TRUST SECTION ── */
   .trust {
     display: flex;
-    justify-content: center;
+    justify-content: flex-start;
     align-items: center;
-    text-align: center;
-    padding: 100px 24px;
+    text-align: left;
+    padding: 96px 48px;
     border-bottom: 1px solid var(--border);
     background: var(--off-white);
   }
@@ -1572,7 +1572,7 @@
     max-width: 800px;
     display: flex;
     flex-direction: column;
-    align-items: center;
+    align-items: flex-start;
     gap: 28px;
   }
   .trust-heading {
@@ -2636,7 +2636,7 @@
   
   @media (max-width: 768px) {
     .trust {
-      padding: 56px 16px;
+      padding: 56px 20px;
     }
     .trust-heading {
       font-size: clamp(28px, 8.2vw, 40px);
