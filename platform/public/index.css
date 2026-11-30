@@ -1601,11 +1601,13 @@
   }
   .trust-content p.trust-signoff {
     font-family: var(--font-header);
-    font-size: clamp(20px, 2.4vw, 26px);
+    font-size: clamp(14.5px, 4.2vw, 26px);
     font-weight: 700;
     letter-spacing: -0.015em;
     color: var(--deep-purple);
     margin-top: 4px;
+    white-space: nowrap;
+    max-width: none;
   }
   .trust-content .btn-ghost {
     margin-top: 12px;
