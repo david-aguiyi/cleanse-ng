@@ -8,6 +8,7 @@ import { humanCleanerStatus, humanCleanerTag } from "../../format";
 interface CleanerData {
   id: string;
   account_status: string;
+  availability: string;
   verified: boolean;
   deployment_ready: boolean;
   work_rate_label?: string | null;
@@ -22,6 +23,7 @@ const PRESET_TAGS = ["UNDER_SUPERVISION", "PROBATION", "TRAINEE", "SENIOR", "REL
 export default function ManageCleaner({ cleaner }: { cleaner: CleanerData }) {
   const router = useRouter();
   const [status, setStatus] = useState(cleaner.account_status);
+  const [availability, setAvailability] = useState(cleaner.availability || "UNAVAILABLE");
   const [verified, setVerified] = useState(cleaner.verified);
   const [ready, setReady] = useState(cleaner.deployment_ready);
   const [tag, setTag] = useState(cleaner.work_rate_label ?? "");
@@ -106,6 +108,17 @@ export default function ManageCleaner({ cleaner }: { cleaner: CleanerData }) {
     );
   }
 
+  async function toggleAvailability() {
+    const nextAvail = availability === "AVAILABLE" ? "UNAVAILABLE" : "AVAILABLE";
+    setAvailability(nextAvail);
+    await patch(
+      { availability: nextAvail },
+      nextAvail === "AVAILABLE"
+        ? "Cleanse Pro marked Available (adds 1 daily slot pair)."
+        : "Cleanse Pro marked Offline (removes 1 daily slot pair)."
+    );
+  }
+
   async function save() {
     setSaving(true);
     setMsg(null);
@@ -115,6 +128,7 @@ export default function ManageCleaner({ cleaner }: { cleaner: CleanerData }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           account_status: status,
+          availability: wouldBeReady ? availability : "UNAVAILABLE",
           verified,
           deployment_ready: ready,
           work_rate_label: tag.trim() ? tag.trim().toUpperCase() : null,
@@ -156,6 +170,25 @@ export default function ManageCleaner({ cleaner }: { cleaner: CleanerData }) {
             </button>
           ) : (
             <>
+              <button
+                type="button"
+                onClick={toggleAvailability}
+                disabled={saving || !wouldBeReady}
+                title={!wouldBeReady ? "Requires Active, Verified, and Deployment Ready" : undefined}
+                style={{
+                  background: availability === "AVAILABLE" ? "#047857" : "#f3f4f6",
+                  color: availability === "AVAILABLE" ? "#fff" : "#374151",
+                  border: `1px solid ${availability === "AVAILABLE" ? "#047857" : "#d1d5db"}`,
+                  borderRadius: 8,
+                  padding: "6px 12px",
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: wouldBeReady ? "pointer" : "not-allowed",
+                  opacity: wouldBeReady ? 1 : 0.6,
+                }}
+              >
+                {availability === "AVAILABLE" ? "✓ Available (Set Offline)" : "Set Available"}
+              </button>
               <button
                 type="button"
                 onClick={toggleSupervision}
@@ -294,6 +327,18 @@ export default function ManageCleaner({ cleaner }: { cleaner: CleanerData }) {
         <input type="checkbox" checked={ready} onChange={(e) => setReady(e.target.checked)} style={{ width: "auto" }} />
         <span>
           <strong>Deployment ready</strong> — trained, equipped &amp; ready to assign to jobs
+        </span>
+      </label>
+      <label style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 14, opacity: wouldBeReady ? 1 : 0.6 }}>
+        <input
+          type="checkbox"
+          checked={wouldBeReady && availability === "AVAILABLE"}
+          disabled={!wouldBeReady}
+          onChange={(e) => setAvailability(e.target.checked ? "AVAILABLE" : "UNAVAILABLE")}
+          style={{ width: "auto" }}
+        />
+        <span>
+          <strong>Available for bookings</strong> — adds 1 daily slot pair (8am–12pm &amp; 1pm–5pm)
         </span>
       </label>
 

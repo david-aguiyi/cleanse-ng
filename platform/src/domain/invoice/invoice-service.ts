@@ -220,7 +220,7 @@ export async function deleteInvoice(id: string) {
  */
 export async function listPublicBookedSlots(options?: {
   excludeInvoiceId?: string | null;
-}): Promise<{ slots: Record<string, CanonicalSlot[]>; generatedAt: string }> {
+}): Promise<{ slots: Record<string, CanonicalSlot[]>; activePros: number; generatedAt: string }> {
   const db = serviceClient();
   const minDate = lagosMonthStartIso();
   const excludeId =
@@ -228,7 +228,7 @@ export async function listPublicBookedSlots(options?: {
       ? options.excludeInvoiceId
       : null;
 
-  const [invRes, bookRes, jobsRes, visitsRes] = await Promise.all([
+  const [invRes, bookRes, jobsRes, visitsRes, prosRes] = await Promise.all([
     db
       .from("invoices")
       .select("id, data")
@@ -253,6 +253,13 @@ export async function listPublicBookedSlots(options?: {
       .gte("visit_date", minDate)
       .in("status", ["SCHEDULED", "SERVED"])
       .limit(5000),
+    db
+      .from("cleaners")
+      .select("id", { count: "exact", head: true })
+      .eq("account_status", "ACTIVE")
+      .eq("verified", true)
+      .eq("deployment_ready", true)
+      .eq("availability", "AVAILABLE"),
   ]);
 
   if (invRes.error) {
@@ -332,8 +339,11 @@ export async function listPublicBookedSlots(options?: {
     }
   }
 
+  const activePros = !prosRes.error && typeof prosRes.count === "number" ? prosRes.count : 1;
+
   return {
     slots,
+    activePros,
     generatedAt: new Date().toISOString(),
   };
 }

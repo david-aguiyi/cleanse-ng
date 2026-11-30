@@ -49,7 +49,7 @@ export default async function ProLayout({ children }: { children: React.ReactNod
             </p>
             <a
               className="btn-primary"
-              href="https://wa.me/2349130663739?text=Hi%20Cleanse%2C%20my%20Cleanse%20Pro%20account%20was%20blocked."
+              href="https://wa.me/2349115393736?text=Hi%20Cleanse%2C%20my%20Cleanse%20Pro%20account%20was%20blocked."
               target="_blank"
               rel="noreferrer"
               style={{ marginTop: 12, display: "inline-block" }}

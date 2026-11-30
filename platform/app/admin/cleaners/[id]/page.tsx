@@ -220,6 +220,7 @@ export default async function CleanerDetail({ params }: { params: { id: string }
             cleaner={{
               id: c.id,
               account_status: c.account_status,
+              availability: c.availability,
               verified: c.verified,
               deployment_ready: c.deployment_ready,
               work_rate_label: c.work_rate_label,

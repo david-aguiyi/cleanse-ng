@@ -24,6 +24,7 @@ export async function GET(req: NextRequest) {
       ok: true,
       data: {
         slots: result.slots,
+        active_pros: result.activePros,
         generated_at: result.generatedAt,
       },
       request_id: requestId,

@@ -102,7 +102,7 @@ _applyWaLinks();
 // 2. Instant cache check (0ms delay if previously loaded)
 try {
   var _cached = JSON.parse(localStorage.getItem('_cleanse_wa_config') || 'null');
-  if (_cached && _cached.digits) {
+  if (_cached && _cached.digits && _cached.digits !== '2349130663739') {
     _activeWaDigits = _cached.digits;
     _activeWaDisplay = _cached.display;
     _applyWaLinks();
@@ -458,12 +458,11 @@ if (bookingDateInput) {
 
 const scheduleOptions = {
   weekday: [
-    { value: "8am - 11am", text: "8am - 11am" },
-    { value: "11am - 2pm", text: "11am - 2pm" },
-    { value: "2pm - 5pm", text: "2pm - 5pm" }
+    { value: "8am - 12pm", text: "8am - 12pm" },
+    { value: "1pm - 5pm", text: "1pm - 5pm" }
   ],
   sunday: [
-    { value: "2pm - 5pm", text: "2pm - 5pm" }
+    { value: "1pm - 5pm", text: "1pm - 5pm" }
   ]
 };
 
@@ -487,6 +486,9 @@ let _isPlanPreSelected = false;
 let _currentWizardStep = 1;
 
 function getActiveTeamsCount() {
+  if (typeof liveActiveProsCount === 'number' && Number.isFinite(liveActiveProsCount) && liveActiveProsCount >= 0) {
+    return liveActiveProsCount;
+  }
   const parsed = parseInt(localStorage.getItem('cleanse_active_teams') || '1', 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
 }
@@ -835,7 +837,9 @@ function updateVerifyStepDetails() {
   const scheduleVal = document.getElementById('booking-schedule').value || '';
   let timeStr = "";
   if (scheduleVal) {
-    if (scheduleVal.includes("8am - 11am")) timeStr = "10:00 am";
+    if (scheduleVal.includes("8am - 12pm")) timeStr = "8:00 am";
+    else if (scheduleVal.includes("1pm - 5pm")) timeStr = "1:00 pm";
+    else if (scheduleVal.includes("8am - 11am")) timeStr = "10:00 am";
     else if (scheduleVal.includes("11am - 2pm")) timeStr = "12:30 pm";
     else if (scheduleVal.includes("12pm - 2pm")) timeStr = "1:00 pm";
     else if (scheduleVal.includes("2pm - 5pm")) timeStr = "3:00 pm";
@@ -870,12 +874,13 @@ function updateVerifyStepDetails() {
 // ── CUSTOM INLINE CALENDAR STATE & LOGIC ──
 let calendarYear, calendarMonth;
 const calendarMonths = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const CANONICAL_DAY_SLOTS = ["8am - 11am", "11am - 2pm", "2pm - 5pm"];
-const SUNDAY_ONLY_DAY_SLOT = "2pm - 5pm";
+const CANONICAL_DAY_SLOTS = ["8am - 12pm", "1pm - 5pm"];
+const SUNDAY_ONLY_DAY_SLOT = "1pm - 5pm";
 // Merged availability (Google Sheet + saved Cleanse invoices + confirmed online bookings)
 let bookedSlots = {};
 let sheetBookedSlots = {};
 let platformBookedSlots = {};
+let liveActiveProsCount = null;
 let _lastPlatformSyncAt = 0;
 
 // Google Sheet ID for manual booking sync
@@ -931,6 +936,13 @@ async function syncPlatformAvailability(force) {
     const json = await response.json();
     const rawSlots = json && json.ok && json.data && json.data.slots;
     if (!rawSlots || typeof rawSlots !== 'object') return;
+
+    const activePros = json && json.ok && json.data && typeof json.data.active_pros === 'number'
+      ? json.data.active_pros
+      : null;
+    if (activePros !== null) {
+      liveActiveProsCount = Math.max(0, Math.floor(activePros));
+    }
 
     const next = {};
     Object.keys(rawSlots).forEach((dateKey) => {
@@ -1086,13 +1098,24 @@ function normalizeSlot(slotStr) {
   if (!slotStr) return "";
   const s = slotStr.toString().toLowerCase().replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim();
   if (!s) return "";
-  if (s === "8am - 11am" || s === "8am-11am" || s.includes("8am") || s.includes("8:00") || s.includes("morning")) return "8am - 11am";
-  if (s === "11am - 2pm" || s === "11am-2pm" || s.includes("11am") || s.includes("11:00") || s.includes("midday") || s.includes("noon") || s.includes("afternoon")) return "11am - 2pm";
-  if (s === "2pm - 5pm" || s === "2pm-5pm" || s.includes("2pm") || s.includes("14:00") || s.includes("3pm") || s.includes("evening")) return "2pm - 5pm";
+  if (
+    s === "8am - 12pm" || s === "8am-12pm" ||
+    s === "8am - 11am" || s === "8am-11am" ||
+    s.includes("8am") || s.includes("8:00") || s.includes("morning") ||
+    s.includes("11am") || s.includes("11:00")
+  ) return "8am - 12pm";
+  if (
+    s === "1pm - 5pm" || s === "1pm-5pm" ||
+    s === "2pm - 5pm" || s === "2pm-5pm" ||
+    s.includes("1pm") || s.includes("13:00") ||
+    s.includes("2pm") || s.includes("14:00") ||
+    s.includes("3pm") || s.includes("midday") || s.includes("noon") ||
+    s.includes("afternoon") || s.includes("evening")
+  ) return "1pm - 5pm";
   const hhmm = /^(\d{1,2}):\d{2}/.exec(s);
   if (hhmm) {
     const h = parseInt(hhmm[1], 10);
-    if (h >= 0 && h <= 23) return h < 11 ? "8am - 11am" : h < 14 ? "11am - 2pm" : "2pm - 5pm";
+    if (h >= 0 && h <= 23) return h < 12 ? "8am - 12pm" : "1pm - 5pm";
   }
   return "";
 }

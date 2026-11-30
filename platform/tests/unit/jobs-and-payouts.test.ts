@@ -49,17 +49,15 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
   });
 
   it("hides exact house address until 1 hour before scheduled clean window (Africa/Lagos)", () => {
-    // 8am - 11am job on 2026-11-12 unlocks at 07:00+01:00
-    expect(isAddressUnlockedForSlot("2026-11-12", "8am - 11am", new Date("2026-11-11T18:00:00+01:00")).unlocked).toBe(false);
-    expect(isAddressUnlockedForSlot("2026-11-12", "8am - 11am", new Date("2026-11-12T06:59:59+01:00")).unlocked).toBe(false);
-    expect(isAddressUnlockedForSlot("2026-11-12", "8am - 11am", new Date("2026-11-12T07:00:00+01:00")).unlocked).toBe(true);
-    expect(isAddressUnlockedForSlot("2026-11-12", "8am - 11am", new Date("2026-11-13T00:00:01+01:00")).unlocked).toBe(false);
+    // 8am - 12pm job on 2026-11-12 unlocks at 07:00+01:00
+    expect(isAddressUnlockedForSlot("2026-11-12", "8am - 12pm", new Date("2026-11-11T18:00:00+01:00")).unlocked).toBe(false);
+    expect(isAddressUnlockedForSlot("2026-11-12", "8am - 12pm", new Date("2026-11-12T06:59:59+01:00")).unlocked).toBe(false);
+    expect(isAddressUnlockedForSlot("2026-11-12", "8am - 12pm", new Date("2026-11-12T07:00:00+01:00")).unlocked).toBe(true);
+    expect(isAddressUnlockedForSlot("2026-11-12", "8am - 12pm", new Date("2026-11-13T00:00:01+01:00")).unlocked).toBe(false);
 
-    // 11am - 2pm unlocks at 10:00+01:00; 2pm - 5pm unlocks at 13:00+01:00
-    expect(isAddressUnlockedForSlot("2026-11-12", "11am - 2pm", new Date("2026-11-12T09:59:00+01:00")).unlocked).toBe(false);
-    expect(isAddressUnlockedForSlot("2026-11-12", "11am - 2pm", new Date("2026-11-12T10:00:00+01:00")).unlocked).toBe(true);
-    expect(isAddressUnlockedForSlot("2026-11-12", "2pm - 5pm", new Date("2026-11-12T12:59:00+01:00")).unlocked).toBe(false);
-    expect(isAddressUnlockedForSlot("2026-11-12", "2pm - 5pm", new Date("2026-11-12T13:00:00+01:00")).unlocked).toBe(true);
+    // 1pm - 5pm unlocks at 12:00+01:00
+    expect(isAddressUnlockedForSlot("2026-11-12", "1pm - 5pm", new Date("2026-11-12T11:59:00+01:00")).unlocked).toBe(false);
+    expect(isAddressUnlockedForSlot("2026-11-12", "1pm - 5pm", new Date("2026-11-12T12:00:00+01:00")).unlocked).toBe(true);
 
     // Timestamp helper for online bookings
     const startIso = "2026-11-12T08:00:00+01:00";

@@ -4,10 +4,10 @@
  * website calendar slots so saved invoices automatically register availability.
  */
 
-export const CANONICAL_SLOTS = ["8am - 11am", "11am - 2pm", "2pm - 5pm"] as const;
+export const CANONICAL_SLOTS = ["8am - 12pm", "1pm - 5pm"] as const;
 export type CanonicalSlot = (typeof CANONICAL_SLOTS)[number];
 
-export const SUNDAY_ONLY_SLOT: CanonicalSlot = "2pm - 5pm";
+export const SUNDAY_ONLY_SLOT: CanonicalSlot = "1pm - 5pm";
 
 export const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 export const DAY_PLURAL = [
@@ -68,29 +68,35 @@ export function normalizeSlot(raw: unknown): CanonicalSlot | null {
     .trim();
   if (!s) return null;
 
-  if (s === "8am - 11am" || s === "8am-11am" || s.includes("8am") || s.includes("8:00") || s.includes("morning")) {
-    return "8am - 11am";
-  }
   if (
-    s === "11am - 2pm" ||
-    s === "11am-2pm" ||
+    s === "8am - 12pm" ||
+    s === "8am-12pm" ||
+    s === "8am - 11am" ||
+    s === "8am-11am" ||
+    s.includes("8am") ||
+    s.includes("8:00") ||
+    s.includes("morning") ||
     s.includes("11am") ||
-    s.includes("11:00") ||
-    s.includes("midday") ||
-    s.includes("noon") ||
-    s.includes("afternoon")
+    s.includes("11:00")
   ) {
-    return "11am - 2pm";
+    return "8am - 12pm";
   }
   if (
+    s === "1pm - 5pm" ||
+    s === "1pm-5pm" ||
     s === "2pm - 5pm" ||
     s === "2pm-5pm" ||
+    s.includes("1pm") ||
+    s.includes("13:00") ||
     s.includes("2pm") ||
     s.includes("14:00") ||
     s.includes("3pm") ||
+    s.includes("midday") ||
+    s.includes("noon") ||
+    s.includes("afternoon") ||
     s.includes("evening")
   ) {
-    return "2pm - 5pm";
+    return "1pm - 5pm";
   }
 
   // Numeric time like "09:30", "13:00", "15:00"
@@ -98,9 +104,7 @@ export function normalizeSlot(raw: unknown): CanonicalSlot | null {
   if (hhmm) {
     const h = Number(hhmm[1]);
     if (h >= 0 && h <= 23) {
-      if (h < 11) return "8am - 11am";
-      if (h < 14) return "11am - 2pm";
-      return "2pm - 5pm";
+      return h < 12 ? "8am - 12pm" : "1pm - 5pm";
     }
   }
 
@@ -293,8 +297,7 @@ export function toLagosDateAndSlot(isoTimestamp: string): ScheduledVisit | null 
   if (!isValidIsoDate(date)) return null;
 
   const hour = Number(map.hour) % 24;
-  const slot: CanonicalSlot =
-    hour < 11 ? "8am - 11am" : hour < 14 ? "11am - 2pm" : "2pm - 5pm";
+  const slot: CanonicalSlot = hour < 12 ? "8am - 12pm" : "1pm - 5pm";
   return { date, slot };
 }
 

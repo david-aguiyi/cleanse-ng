@@ -5,7 +5,7 @@
 ## 1. Company Overview
 - **Name**: Cleanse.ng
 - **City**: Ibadan, Oyo State, Nigeria
-- **Contact / WhatsApp**: `+234 913 066 3739` (`https://cleanse.ng`)
+- **Contact / WhatsApp**: `+234 911 539 3736` (`https://cleanse.ng`)
 - **Hours**: 8:00am – 6:00pm daily
 
 ## 2. Service Coverage (6 Zones)

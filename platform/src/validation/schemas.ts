@@ -76,6 +76,7 @@ export const updateCleanerSchema = z
     bio: z.string().trim().max(1000).optional(),
     whatsapp_e164: E164_CLEANER.optional(),
     account_status: z.enum(["ONBOARDING", "ACTIVE", "SUSPENDED", "INACTIVE"]).optional(),
+    availability: z.enum(["AVAILABLE", "UNAVAILABLE"]).optional(),
     work_rate_label: z.string().trim().max(60).nullable().optional(),
     block_reason: z.string().trim().max(500).optional(),
     verified: z.boolean().optional(),
@@ -303,7 +304,7 @@ export type UpdateOnboardingReviewInput = z.infer<typeof updateOnboardingReviewS
 // --------------------------------------------------------------------------
 // Admin invoice maker: saved invoice state (shape owned by private/invoice-maker.html)
 // --------------------------------------------------------------------------
-const INVOICE_VISIT_SLOT = z.enum(["8am - 11am", "11am - 2pm", "2pm - 5pm"]);
+const INVOICE_VISIT_SLOT = z.enum(["8am - 12pm", "1pm - 5pm"]);
 
 export const invoiceSaveSchema = z.object({
   num: z.string().trim().max(50).optional(),

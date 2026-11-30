@@ -161,7 +161,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
       <div class="fld">
         <span>Serving time slot</span>
         <div class="slots" id="slotPills" role="group" aria-label="Serving time slot"></div>
-        <div class="hint" id="sundayNote" hidden style="margin:2px 0 0">Sunday visits run only in the 2pm - 5pm window on the calendar.</div>
+        <div class="hint" id="sundayNote" hidden style="margin:2px 0 0">Sunday visits run only in the 1pm - 5pm window on the calendar.</div>
       </div>
       <div class="fld" id="visitsBox">
         <div class="sched-head">
@@ -675,8 +675,8 @@ const nextNum = s => { const m = /^(.*?)(\d+)(\D*)$/.exec(String(s).trim()); if 
 const FREQ = [['Once weekly', 4], ['Twice weekly', 8], ['Three times weekly', 12], ['Every two weeks', 2], ['Monday to Friday', 20]];
 const KINDS = ['Residential Home', 'Apartment', 'Duplex', 'Bungalow', 'Terrace House'];
 const SERVICES = ['Residential Home Cleaning', 'Deep Cleaning', 'Move-in Cleaning', 'Move-out Cleaning', 'Post-Fumigation Cleaning'];
-const CANON_SLOTS = ['8am - 11am', '11am - 2pm', '2pm - 5pm'];
-const SUNDAY_SLOT = '2pm - 5pm';
+const CANON_SLOTS = ['8am - 12pm', '1pm - 5pm'];
+const SUNDAY_SLOT = '1pm - 5pm';
 const WEEKDAY_PILLS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DAY_PLURAL = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
@@ -687,13 +687,12 @@ function normSlotVal(raw) {
   if (raw == null) return '';
   const s = String(raw).toLowerCase().replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim();
   if (!s) return '';
-  if (s.includes('8am') || s.includes('8:00') || s.includes('morning')) return '8am - 11am';
-  if (s.includes('11am') || s.includes('11:00') || s.includes('midday') || s.includes('noon') || s.includes('afternoon')) return '11am - 2pm';
-  if (s.includes('2pm') || s.includes('14:00') || s.includes('3pm') || s.includes('evening')) return '2pm - 5pm';
+  if (s.includes('8am') || s.includes('8:00') || s.includes('morning') || s.includes('11am') || s.includes('11:00')) return '8am - 12pm';
+  if (s.includes('1pm') || s.includes('13:00') || s.includes('2pm') || s.includes('14:00') || s.includes('3pm') || s.includes('midday') || s.includes('noon') || s.includes('afternoon') || s.includes('evening')) return '1pm - 5pm';
   const hhmm = /^(\d{1,2}):\d{2}/.exec(s);
   if (hhmm) {
     const h = Number(hhmm[1]);
-    if (h >= 0 && h <= 23) return h < 11 ? '8am - 11am' : h < 14 ? '11am - 2pm' : '2pm - 5pm';
+    if (h >= 0 && h <= 23) return h < 12 ? '8am - 12pm' : '1pm - 5pm';
   }
   return '';
 }
@@ -950,7 +949,7 @@ function derive(st) {
     : [{ k: dep + '% Initial Deposit', v: naira(depAmt) }, { k: (100 - dep) + '% Final Payment', v: naira(total - depAmt) }, { k: 'Total', v: naira(total), strong: true, noRule: true }];
   const termsText = st.terms == null ? autoTerms(st) : st.terms;
   const terms = termsText.split('\n').map(s => s.trim().replace(/^\d+[.)]\s*/, '')).filter(Boolean);
-  const cleansePhone = (SRV && SRV.contactPhone) ? SRV.contactPhone : '+234 913 066 3739';
+  const cleansePhone = (SRV && SRV.contactPhone) ? SRV.contactPhone : '+234 911 539 3736';
   return { num: st.num.trim() || 'CLN-001', date: fmtDate(st.date), startDate: st.startDate, endDate: st.endDate, client, svcRows, items, total, payRows, terms,
     cleansePhone, accName: st.accName.trim(), bank: st.bank.trim(), accNo: st.accNo.trim() };
 }
@@ -1332,7 +1331,7 @@ function renderSlotPills() {
     btn.className = 'pillbtn' + (isOn ? ' on' : '');
     btn.textContent = slot;
     btn.disabled = disabled;
-    if (disabled) btn.title = 'Sundays only support 2pm - 5pm';
+    if (disabled) btn.title = 'Sundays only support 1pm - 5pm';
     btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
     btn.addEventListener('click', () => {
       S.visitSlot = slot;
@@ -1577,7 +1576,7 @@ $('addVisit').addEventListener('click', () => {
   const last = S.scheduledVisits[S.scheduledVisits.length - 1];
   const fallbackDate = (last && last.date) || S.startDate || todayISO();
   const wd = weekdayOf(fallbackDate);
-  const slot = S.visitSlot || (last && normSlotVal(last.slot)) || (wd === 0 ? SUNDAY_SLOT : '8am - 11am');
+  const slot = S.visitSlot || (last && normSlotVal(last.slot)) || (wd === 0 ? SUNDAY_SLOT : '8am - 12pm');
   S.scheduledVisits.push({ date: fallbackDate, slot: wd === 0 ? SUNDAY_SLOT : slot });
   S.visitsCustom = true;
   renderVisitList();

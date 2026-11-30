@@ -362,6 +362,7 @@ export async function updateCleaner(id: string, patch: UpdateCleanerInput, admin
     "bio",
     "whatsapp_e164",
     "account_status",
+    "availability",
     "work_rate_label",
     "verified",
     "deployment_ready",
@@ -394,6 +395,12 @@ export async function updateCleaner(id: string, patch: UpdateCleanerInput, admin
     .single();
   if (after && after.availability === "AVAILABLE" && !isDeploymentReady(after)) {
     await db.from("cleaners").update({ availability: "UNAVAILABLE" }).eq("id", id);
+    if (patch.availability === "AVAILABLE") {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "Cleanse Pro must be Active, Identity Verified, and Deployment Ready before being marked Available."
+      );
+    }
   }
 
   await audit(admin, "cleaner.updated", id, { changes: patch });

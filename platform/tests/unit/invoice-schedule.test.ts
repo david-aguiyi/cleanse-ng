@@ -10,26 +10,28 @@ import { invoiceSaveSchema } from "../../src/validation/schemas";
 
 describe("Invoice & Calendar Schedule Helpers", () => {
   it("normalizes canonical and freeform slot strings safely", () => {
-    expect(normalizeSlot("8am - 11am")).toBe("8am - 11am");
-    expect(normalizeSlot("8am–11am")).toBe("8am - 11am");
-    expect(normalizeSlot("morning")).toBe("8am - 11am");
-    expect(normalizeSlot("09:30")).toBe("8am - 11am");
+    expect(normalizeSlot("8am - 12pm")).toBe("8am - 12pm");
+    expect(normalizeSlot("8am–12pm")).toBe("8am - 12pm");
+    expect(normalizeSlot("8am - 11am")).toBe("8am - 12pm");
+    expect(normalizeSlot("morning")).toBe("8am - 12pm");
+    expect(normalizeSlot("09:30")).toBe("8am - 12pm");
 
-    expect(normalizeSlot("11am - 2pm")).toBe("11am - 2pm");
-    expect(normalizeSlot("midday")).toBe("11am - 2pm");
-    expect(normalizeSlot("12:00")).toBe("11am - 2pm");
-    expect(normalizeSlot("afternoon")).toBe("11am - 2pm");
+    expect(normalizeSlot("1pm - 5pm")).toBe("1pm - 5pm");
+    expect(normalizeSlot("1pm–5pm")).toBe("1pm - 5pm");
+    expect(normalizeSlot("midday")).toBe("1pm - 5pm");
+    expect(normalizeSlot("12:00")).toBe("1pm - 5pm");
+    expect(normalizeSlot("afternoon")).toBe("1pm - 5pm");
 
-    expect(normalizeSlot("2pm - 5pm")).toBe("2pm - 5pm");
-    expect(normalizeSlot("14:00")).toBe("2pm - 5pm");
-    expect(normalizeSlot("evening")).toBe("2pm - 5pm");
+    expect(normalizeSlot("2pm - 5pm")).toBe("1pm - 5pm");
+    expect(normalizeSlot("14:00")).toBe("1pm - 5pm");
+    expect(normalizeSlot("evening")).toBe("1pm - 5pm");
 
     expect(normalizeSlot("")).toBeNull();
     expect(normalizeSlot(null)).toBeNull();
     expect(normalizeSlot("unknown text")).toBeNull();
   });
 
-  it("caps weekly generated visits to session count and enforces Sunday 2pm - 5pm", () => {
+  it("caps weekly generated visits to session count and enforces Sunday 1pm - 5pm", () => {
     // 2026-11-07..2026-12-07 contains 5 Saturdays, but a 4-session plan must reserve 4.
     const weekly = generateScheduledVisits({
       billing: "monthly",
@@ -39,24 +41,24 @@ describe("Invoice & Calendar Schedule Helpers", () => {
       startDate: "2026-11-07",
       endDate: "2026-12-07",
       visitDays: [6], // Saturday
-      visitSlot: "8am - 11am",
+      visitSlot: "8am - 12pm",
     });
     expect(weekly).toEqual([
-      { date: "2026-11-07", slot: "8am - 11am" },
-      { date: "2026-11-14", slot: "8am - 11am" },
-      { date: "2026-11-21", slot: "8am - 11am" },
-      { date: "2026-11-28", slot: "8am - 11am" },
+      { date: "2026-11-07", slot: "8am - 12pm" },
+      { date: "2026-11-14", slot: "8am - 12pm" },
+      { date: "2026-11-21", slot: "8am - 12pm" },
+      { date: "2026-11-28", slot: "8am - 12pm" },
     ]);
 
-    // Sunday single-day booking auto-maps to the Sunday 2pm - 5pm window.
+    // Sunday single-day booking auto-maps to the Sunday 1pm - 5pm window.
     const sundayOneOff = generateScheduledVisits({
       billing: "oneoff",
       svc: "Deep Cleaning",
       startDate: "2026-11-15", // Sunday
       endDate: "2026-11-15",
-      visitSlot: "8am - 11am",
+      visitSlot: "8am - 12pm",
     });
-    expect(sundayOneOff).toEqual([{ date: "2026-11-15", slot: "2pm - 5pm" }]);
+    expect(sundayOneOff).toEqual([{ date: "2026-11-15", slot: "1pm - 5pm" }]);
   });
 
   it("supports biweekly parity and mixed weekday/Sunday monthly schedules", () => {
@@ -68,11 +70,11 @@ describe("Invoice & Calendar Schedule Helpers", () => {
       startDate: "2026-11-07",
       endDate: "2026-12-07",
       visitDays: [6],
-      visitSlot: "11am - 2pm",
+      visitSlot: "1pm - 5pm",
     });
     expect(biweekly).toEqual([
-      { date: "2026-11-07", slot: "11am - 2pm" },
-      { date: "2026-11-21", slot: "11am - 2pm" },
+      { date: "2026-11-07", slot: "1pm - 5pm" },
+      { date: "2026-11-21", slot: "1pm - 5pm" },
     ]);
 
     const mixed = generateScheduledVisits({
@@ -83,13 +85,13 @@ describe("Invoice & Calendar Schedule Helpers", () => {
       startDate: "2026-11-14", // Sat
       endDate: "2026-11-30",
       visitDays: [1, 0], // Mon + Sun
-      visitSlot: "8am - 11am",
+      visitSlot: "8am - 12pm",
     });
     expect(mixed).toEqual([
-      { date: "2026-11-15", slot: "2pm - 5pm" },
-      { date: "2026-11-16", slot: "8am - 11am" },
-      { date: "2026-11-22", slot: "2pm - 5pm" },
-      { date: "2026-11-23", slot: "8am - 11am" },
+      { date: "2026-11-15", slot: "1pm - 5pm" },
+      { date: "2026-11-16", slot: "8am - 12pm" },
+      { date: "2026-11-22", slot: "1pm - 5pm" },
+      { date: "2026-11-23", slot: "8am - 12pm" },
     ]);
   });
 
@@ -97,44 +99,44 @@ describe("Invoice & Calendar Schedule Helpers", () => {
     expect(
       expandInvoiceVisits({
         reserveCalendar: false,
-        visitSlot: "8am - 11am",
-        scheduledVisits: [{ date: "2026-11-14", slot: "8am - 11am" }],
+        visitSlot: "8am - 12pm",
+        scheduledVisits: [{ date: "2026-11-14", slot: "8am - 12pm" }],
       })
     ).toEqual([]);
 
     const expanded = expandInvoiceVisits({
       reserveCalendar: true,
-      visitSlot: "8am - 11am",
+      visitSlot: "8am - 12pm",
       scheduledVisits: [
-        { date: "2026-11-21", slot: "11am - 2pm" },
-        { date: "2026-11-14", slot: "8am - 11am" },
-        { date: "2026-11-14", slot: "8am - 11am" }, // duplicate
-        { date: "invalid-date", slot: "8am - 11am" },
+        { date: "2026-11-21", slot: "1pm - 5pm" },
+        { date: "2026-11-14", slot: "8am - 12pm" },
+        { date: "2026-11-14", slot: "8am - 12pm" }, // duplicate
+        { date: "invalid-date", slot: "8am - 12pm" },
       ],
     });
     expect(expanded).toEqual([
-      { date: "2026-11-14", slot: "8am - 11am" },
-      { date: "2026-11-21", slot: "11am - 2pm" },
+      { date: "2026-11-14", slot: "8am - 12pm" },
+      { date: "2026-11-21", slot: "1pm - 5pm" },
     ]);
   });
 
   it("maps UTC timestamps accurately into Africa/Lagos calendar dates and slots", () => {
     expect(toLagosDateAndSlot("2026-11-14T07:00:00Z")).toEqual({
       date: "2026-11-14",
-      slot: "8am - 11am",
+      slot: "8am - 12pm",
     });
     expect(toLagosDateAndSlot("2026-11-14T10:00:00Z")).toEqual({
       date: "2026-11-14",
-      slot: "11am - 2pm",
+      slot: "8am - 12pm",
     });
-    expect(toLagosDateAndSlot("2026-11-14T13:00:00Z")).toEqual({
+    expect(toLagosDateAndSlot("2026-11-14T12:00:00Z")).toEqual({
       date: "2026-11-14",
-      slot: "2pm - 5pm",
+      slot: "1pm - 5pm",
     });
     // 23:30 UTC is 00:30 the following day in Africa/Lagos (+01:00)
     expect(toLagosDateAndSlot("2026-11-14T23:30:00Z")).toEqual({
       date: "2026-11-15",
-      slot: "8am - 11am",
+      slot: "8am - 12pm",
     });
   });
 
@@ -143,16 +145,16 @@ describe("Invoice & Calendar Schedule Helpers", () => {
       reserveCalendar: true,
       billing: "monthly",
       visitDays: [1, 4],
-      visitSlot: "11am - 2pm",
+      visitSlot: "1pm - 5pm",
       scheduledVisits: [
-        { date: "2026-11-16", slot: "11am - 2pm" },
-        { date: "2026-11-19", slot: "11am - 2pm" },
+        { date: "2026-11-16", slot: "1pm - 5pm" },
+        { date: "2026-11-19", slot: "1pm - 5pm" },
       ],
     });
     expect(summary.reservedOnCalendar).toBe(true);
     expect(summary.visitCount).toBe(2);
     expect(summary.daysLabel).toBe("Mondays, Thursdays");
-    expect(summary.slotLabel).toBe("11am - 2pm");
+    expect(summary.slotLabel).toBe("1pm - 5pm");
 
     const parsed = invoiceSaveSchema.parse({
       data: {
@@ -160,9 +162,9 @@ describe("Invoice & Calendar Schedule Helpers", () => {
         addr: "Bodija",
         items: [{ d: "Cleaning", a: 45000 }],
         reserveCalendar: true,
-        visitSlot: "8am - 11am",
+        visitSlot: "8am - 12pm",
         visitDays: [6],
-        scheduledVisits: [{ date: "2026-11-14", slot: "8am - 11am" }],
+        scheduledVisits: [{ date: "2026-11-14", slot: "8am - 12pm" }],
       },
     });
     expect(parsed.data.reserveCalendar).toBe(true);

@@ -1331,9 +1331,8 @@
       <div class="form-group" style="margin-bottom: 20px;">
         <label for="reschedule-admin-slot" style="color: var(--white); font-size: 12px; margin-bottom: 4px; display: block;">New Time Slot</label>
         <select id="reschedule-admin-slot" style="width: 100%; border: 1px solid var(--border); padding: 10px; background: #1A0D33; color: white;">
-          <option value="8am - 11am">8am - 11am</option>
-          <option value="11am - 2pm">11am - 2pm</option>
-          <option value="2pm - 5pm">2pm - 5pm</option>
+          <option value="8am - 12pm">8am - 12pm</option>
+          <option value="1pm - 5pm">1pm - 5pm</option>
         </select>
       </div>
 
@@ -1723,9 +1722,8 @@
     function normalizeSlot(sVal) {
       if (!sVal) return "";
       const s = sVal.toString().toLowerCase().trim();
-      if (s.includes("8am") || s.includes("morning")) return "8am - 11am";
-      if (s.includes("11am") || s.includes("afternoon")) return "11am - 2pm";
-      return "2pm - 5pm";
+      if (s.includes("8am") || s.includes("11am") || s.includes("morning")) return "8am - 12pm";
+      return "1pm - 5pm";
     }
 
     let currentCustomer = null;
@@ -2457,11 +2455,11 @@
 
             // Find slot in the text
             let newSlot = null;
-            const slotOptions = ["8am - 11am", "11am - 2pm", "2pm - 5pm", "2pm - 4pm", "4pm - 6pm"];
+            const slotOptions = ["8am - 12pm", "1pm - 5pm", "8am - 11am", "11am - 2pm", "2pm - 5pm", "2pm - 4pm", "4pm - 6pm"];
             for (let opt of slotOptions) {
               const regex = new RegExp(opt.replace(/\s+/g, '\\s*'), 'i');
               if (regex.test(text)) {
-                newSlot = opt;
+                newSlot = normalizeSlot(opt);
                 break;
               }
             }
@@ -2474,7 +2472,7 @@
 
             // Find the active booking visit matching oldDate
             const matchVisit = historyList.find(hl => hl.code === code && hl.date === oldDate && hl.status === 'booked');
-            const oldSlot = matchVisit ? matchVisit.slot : "8am - 11am";
+            const oldSlot = matchVisit ? matchVisit.slot : "8am - 12pm";
             
             // If newSlot is not specified, keep the original slot
             if (!newSlot) {
@@ -2676,9 +2674,8 @@
           <div>
             <label style="font-size:10px; color: var(--light-gray);">Time Slot</label>
             <select onchange="updateVisitSlot(${visit.id}, this.value)">
-              <option value="8am - 11am" ${visit.slot === '8am - 11am' ? 'selected' : ''}>8am - 11am</option>
-              <option value="11am - 2pm" ${visit.slot === '11am - 2pm' ? 'selected' : ''}>11am - 2pm</option>
-              <option value="2pm - 5pm" ${visit.slot === '2pm - 5pm' ? 'selected' : ''}>2pm - 5pm</option>
+              <option value="8am - 12pm" ${visit.slot === '8am - 12pm' ? 'selected' : ''}>8am - 12pm</option>
+              <option value="1pm - 5pm" ${visit.slot === '1pm - 5pm' ? 'selected' : ''}>1pm - 5pm</option>
             </select>
           </div>
           ${isClash ? `<div class="clash-warning">⚠️ Clash Alert! Time slot already booked in Google Sheets.</div>` : ''}

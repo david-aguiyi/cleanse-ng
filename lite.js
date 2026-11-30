@@ -123,7 +123,7 @@
   let selectedPlan = 'Monthly — Cleanse Lite';
   let selectedBedrooms = '1 Bedroom';
   let selectedDateObj = null;
-  let selectedTimeSlot = '8am - 11am';
+  let selectedTimeSlot = '8am - 12pm';
   let _pendingWaText = '';
 
   // Calendar State
@@ -265,12 +265,11 @@
       const slotLower = slotAttr.toLowerCase();
 
       let isBooked = false;
-      if (slotLower.includes('8am') && booked.includes('8am - 11am')) isBooked = true;
-      if (slotLower.includes('11am') && booked.includes('11am - 2pm')) isBooked = true;
-      if (slotLower.includes('2pm') && booked.includes('2pm - 5pm')) isBooked = true;
+      if (slotLower.includes('8am') && (booked.includes('8am - 12pm') || booked.includes('8am - 11am'))) isBooked = true;
+      if (slotLower.includes('1pm') && (booked.includes('1pm - 5pm') || booked.includes('2pm - 5pm') || booked.includes('11am - 2pm'))) isBooked = true;
 
-      // Sundays restricted to late afternoon slot
-      const isSundayRestricted = (dayOfWeek === 0 && !slotLower.includes('2pm'));
+      // Sundays restricted to afternoon slot
+      const isSundayRestricted = (dayOfWeek === 0 && !slotLower.includes('1pm'));
 
       if (isBooked || isSundayRestricted) {
         pill.classList.add('disabled');

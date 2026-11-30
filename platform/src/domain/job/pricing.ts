@@ -152,6 +152,9 @@ export interface AddressUnlockState {
 }
 
 const SLOT_UNLOCK_WINDOW: Record<string, { unlockHour: number; label: string }> = {
+  "8am - 12pm": { unlockHour: 7, label: "7:00 AM" },
+  "1pm - 5pm": { unlockHour: 12, label: "12:00 PM" },
+  // Legacy slot fallbacks for already-scheduled visits
   "8am - 11am": { unlockHour: 7, label: "7:00 AM" },
   "11am - 2pm": { unlockHour: 10, label: "10:00 AM" },
   "2pm - 5pm": { unlockHour: 13, label: "1:00 PM" },

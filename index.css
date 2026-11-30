@@ -1571,11 +1571,21 @@
     background: var(--off-white);
   }
   .trust-content {
-    max-width: 800px;
+    width: 100%;
+    max-width: 1280px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    gap: 56px;
+  }
+  .trust-text {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 28px;
+    gap: 24px;
+  }
+  .trust-media {
+    width: 100%;
   }
   .trust-heading {
     font-family: var(--font-header);
@@ -1603,11 +1613,22 @@
   .trust-image {
     width: 100%;
     max-width: 100%;
-    height: 340px;
+    height: 440px;
     object-fit: cover;
     border-radius: 0;
-    margin-top: 32px;
     display: block;
+  }
+  @media (max-width: 900px) {
+    .trust {
+      min-height: auto;
+    }
+    .trust-content {
+      grid-template-columns: 1fr;
+      gap: 32px;
+    }
+    .trust-image {
+      height: 300px;
+    }
   }
   .trust-content p.trust-signoff {
     font-family: var(--font-header);

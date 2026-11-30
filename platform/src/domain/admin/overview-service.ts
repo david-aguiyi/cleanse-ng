@@ -331,6 +331,8 @@ export async function getAdminOverviewData(): Promise<AdminOverviewData> {
 
   // Today's scheduled visits ordered chronologically by slot
   const SLOT_ORDER: Record<string, number> = {
+    "8am - 12pm": 1,
+    "1pm - 5pm": 2,
     "8am - 11am": 1,
     "11am - 2pm": 2,
     "2pm - 5pm": 3,
