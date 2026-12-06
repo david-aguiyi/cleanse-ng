@@ -70,6 +70,7 @@
       "transition:stroke-dashoffset var(--dur-draw," + DRAW_MS + "ms) " +
       "var(--ease-draw,cubic-bezier(0.65,0,0.35,1))}" +
       ".brand-swoosh--word path{stroke-width:7}" +
+      ".brand-swoosh--dramatic path{transition:stroke-dashoffset 950ms cubic-bezier(0.72,0,0.18,1)}" +
       ".brand-swoosh.is-drawn path{stroke-dashoffset:0}" +
       ".brand-swoosh.no-anim path{transition:none}" +
       "@media (prefers-reduced-motion:reduce){.brand-swoosh path{stroke-dashoffset:0;transition:none}}";
@@ -101,8 +102,22 @@
     if (el._slot && el._slot.end === queueFreeAt) queueFreeAt = el._slot.start;
   }
 
-  function requestDraw(svg, onStart) {
+  function requestDraw(svg, onStart, customDelayMs) {
     if (svg.classList.contains("is-drawn")) return;
+    if (typeof customDelayMs === "number" && !isNaN(customDelayMs)) {
+      if (svg._pending) return;
+      var now = performance.now();
+      var start = now + customDelayMs;
+      var dur = svg.classList.contains("brand-swoosh--dramatic") ? 950 : DRAW_MS;
+      svg._slot = { start: start, end: start + dur + GAP_MS };
+      if (svg._slot.end > queueFreeAt) queueFreeAt = svg._slot.end;
+      svg._pending = setTimeout(function () {
+        svg._pending = null;
+        svg.classList.add("is-drawn");
+        if (onStart) onStart();
+      }, customDelayMs);
+      return;
+    }
     enqueue(svg, DRAW_MS, function () {
       svg.classList.add("is-drawn");
       if (onStart) onStart();
@@ -245,13 +260,16 @@
     // Headlines: draw once the reader has scrolled to them, then stay.
     var wordIO = observer(HEADLINE_ZONE, function (entry) {
       var svg = entry.target._swoosh;
-      if (fullyVisible(entry)) requestDraw(svg, function () { wordIO.unobserve(entry.target); });
+      var delayAttr = entry.target.getAttribute("data-swoosh-delay");
+      var customDelay = delayAttr !== null ? parseInt(delayAttr, 10) : undefined;
+      if (fullyVisible(entry)) requestDraw(svg, function () { wordIO.unobserve(entry.target); }, customDelay);
       else cancelDraw(svg); // not fully in place yet: wait
     });
     Array.prototype.forEach.call(document.querySelectorAll("[data-swoosh]"), function (host) {
       if (host.querySelector(".brand-swoosh")) return;
       var probe = addBaselineProbe(host);
-      var svg = makeSwoosh("brand-swoosh--word");
+      var extraClass = "brand-swoosh--word" + (host.hasAttribute("data-swoosh-delay") ? " brand-swoosh--dramatic" : "");
+      var svg = makeSwoosh(extraClass);
       prepare(host, svg);
       fitWord(host, svg, probe);
       watchWidth(host, function () { fitWord(host, svg, probe); });

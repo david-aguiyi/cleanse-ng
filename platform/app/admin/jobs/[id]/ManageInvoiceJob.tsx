@@ -128,7 +128,7 @@ export default function ManageInvoiceJob({
     if (nextStatus === "TERMINATED") {
       if (
         !window.confirm(
-          "Terminate this subscription early?\n\nAll remaining future unserved visits will be cancelled and removed from cleaner /pro schedules & the calendar, while past Served visits & cleaner earnings stay preserved."
+          "Terminate this routine cleaning plan early?\n\nAll remaining future unserved visits will be cancelled and removed from cleaner /pro schedules & the calendar, while past Served visits & cleaner earnings stay preserved."
         )
       ) {
         return;
@@ -137,7 +137,7 @@ export default function ManageInvoiceJob({
     if (nextStatus === "PAUSED") {
       if (
         !window.confirm(
-          "Pause this subscription?\n\nUpcoming unserved visits will be paused and freed from the booking calendar while past Served visits & earnings stay intact."
+          "Pause this routine cleaning plan?\n\nUpcoming unserved visits will be paused and freed from the booking calendar while past Served visits & earnings stay intact."
         )
       ) {
         return;
@@ -146,7 +146,7 @@ export default function ManageInvoiceJob({
     if (nextStatus === "ENDED") {
       if (
         !window.confirm(
-          "Mark this subscription as Completed?\n\nAny remaining future unserved visits will be closed and freed from the calendar, while all Served history & unpaid cleaner earnings remain intact."
+          "Mark this routine cleaning plan as Completed?\n\nAny remaining future unserved visits will be closed and freed from the calendar, while all Served history & unpaid cleaner earnings remain intact."
         )
       ) {
         return;
@@ -163,9 +163,9 @@ export default function ManageInvoiceJob({
         body: JSON.stringify({ status: nextStatus, reason: reason.trim() || undefined }),
       });
       const json = await res.json();
-      if (!json.ok) throw new Error(json.error?.message ?? "Could not update subscription status.");
+      if (!json.ok) throw new Error(json.error?.message ?? "Could not update plan status.");
       setReason("");
-      setNotice(`Subscription status changed to ${humanJobStatus(nextStatus).label}.`);
+      setNotice(`Plan status changed to ${humanJobStatus(nextStatus).label}.`);
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not update status.");
@@ -225,7 +225,7 @@ export default function ManageInvoiceJob({
 
       <div className="detail-grid" style={{ marginTop: 0 }}>
         <div className="card">
-          <h3>Subscription Lifecycle Status</h3>
+          <h3>Routine Cleaning Plan Status</h3>
           <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>
             Only <strong>Active</strong> jobs reserve calendar slots and show on Cleanse Pro schedules.{" "}
             <strong>Paused</strong>, <strong>Completed</strong>, and <strong>Terminated</strong> free future

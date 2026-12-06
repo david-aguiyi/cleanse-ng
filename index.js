@@ -386,12 +386,17 @@ function currentBedrooms() {
          bedroomsFromText(planInput && planInput.value);
 }
 // Accepts either a frequency code or any legacy human label and returns a code.
+// Recurring plan labels: new "Routine Cleaning" wording plus legacy "Monthly Subscription".
+function isRoutinePlanLabel(s) {
+  return /monthly subscription|routine cleaning/i.test(String(s || ''));
+}
 function normalizeFreq(v) {
   if (!v) return null;
   if (FREQ_META[v]) return v;
   const t = String(v).toLowerCase();
   if (t.indexOf('twice a week') > -1 || t.indexOf('8 visit') > -1 ||
-      t.indexOf('monthly subscription') > -1) return 'MONTHLY';
+      t.indexOf('monthly subscription') > -1 ||
+      t.indexOf('routine cleaning') > -1) return 'MONTHLY';
   if (t.indexOf('weekly') > -1 || t.indexOf('4 visit') > -1) return 'WEEKLY';
   if (t.indexOf('once') > -1 || t.indexOf('1 visit') > -1 ||
       t.indexOf('per visit') > -1 || t.indexOf('per-visit') > -1 ||
@@ -1580,7 +1585,7 @@ if (wizardNextBtn) {
         planInput.reportValidity();
         return;
       }
-      if (!planInput.value.includes('Monthly Subscription') && !visitsSelect.value) {
+      if (!isRoutinePlanLabel(planInput.value) && !visitsSelect.value) {
         const step1ValMsg = document.getElementById('step1-validation-msg');
         if (step1ValMsg) step1ValMsg.textContent = "Please select a plan option.";
         return;
@@ -1877,8 +1882,8 @@ if (bookingForm) {
     const location = _sanitize(document.getElementById('booking-location').value, 200);
 
     const propertyTypeVal = document.getElementById('booking-property') ? document.getElementById('booking-property').value : 'Flat';
-    const propertyType = selectedPlan.includes('Monthly Subscription')
-      ? 'Monthly Subscription'
+    const propertyType = isRoutinePlanLabel(selectedPlan)
+      ? 'Routine Cleaning'
       : (_sanitize(propertyTypeVal, 50) || 'Flat');
     const preferredDate = _sanitize(document.getElementById('booking-date-display').value, 50);
     const schedule = _sanitize(document.getElementById('booking-schedule').value, 100);
@@ -2312,7 +2317,7 @@ function restoreSessionState(forcePlanName) {
       if (state.visits) visitsSelect.value = state.visits;
       if (state.currentStep) _currentWizardStep = state.currentStep;
     } else {
-      _currentWizardStep = forcePlanName.includes('Monthly Subscription') ? 2 : 1;
+      _currentWizardStep = isRoutinePlanLabel(forcePlanName) ? 2 : 1;
     }
 
     handlePlanChange();
@@ -2651,7 +2656,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
       // Automatically launch the booking modal at Step 1 (Size selection)
       // Since isPromoApplied is true and selectedPromoType is set, it will auto-default
-      // to the correct plan type (Monthly Subscription or Pay Per Visit) on Step 2.
+      // to the correct plan type (Routine Cleaning or Pay Per Visit) on Step 2.
       openBookingModal("");
       isPromoFlow = true; // Mark as promotional flow for back navigation
     }
