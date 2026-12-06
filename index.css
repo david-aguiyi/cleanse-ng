@@ -1658,6 +1658,8 @@
     max-width: none;
   }
   .trust-content .btn-ghost {
+    justify-self: start;
+    width: fit-content;
     margin-top: 12px;
     color: var(--deep-purple);
     border: 1.5px solid var(--deep-purple);
