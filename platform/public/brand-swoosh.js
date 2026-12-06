@@ -70,7 +70,7 @@
       "transition:stroke-dashoffset var(--dur-draw," + DRAW_MS + "ms) " +
       "var(--ease-draw,cubic-bezier(0.65,0,0.35,1))}" +
       ".brand-swoosh--word path{stroke-width:7}" +
-      ".brand-swoosh--dramatic path{transition:stroke-dashoffset 950ms cubic-bezier(0.72,0,0.18,1)}" +
+      ".brand-swoosh--dramatic path{stroke-width:10.5;transition:stroke-dashoffset 950ms cubic-bezier(0.72,0,0.18,1)}" +
       ".brand-swoosh.is-drawn path{stroke-dashoffset:0}" +
       ".brand-swoosh.no-anim path{transition:none}" +
       "@media (prefers-reduced-motion:reduce){.brand-swoosh path{stroke-dashoffset:0;transition:none}}";
