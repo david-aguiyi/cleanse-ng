@@ -1600,11 +1600,14 @@
     max-width: 1280px;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    align-items: center;
-    gap: 24px 56px;
+    grid-template-rows: auto auto auto;
+    align-items: start;
+    align-content: center;
+    gap: 20px 56px;
   }
   /* Flat grid: text children in col 1, image in col 2 spanning all rows */
   .trust-heading,
+  .trust-list,
   .trust-content p,
   .trust-content .btn-ghost { grid-column: 1; }
   .trust-heading {
@@ -1639,7 +1642,8 @@
     border-radius: 0;
     display: block;
     grid-column: 2;
-    grid-row: 1 / -1;
+    grid-row: 1 / span 3;
+    align-self: center;
   }
   @media (max-width: 900px) {
     .trust {
