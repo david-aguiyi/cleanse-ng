@@ -230,8 +230,16 @@
   .hero-actions {
     display: flex;
     align-items: center;
-    gap: 24px;
-    flex-wrap: wrap;
+    gap: 16px;
+    flex-wrap: nowrap;
+  }
+  .hero-actions a {
+    white-space: nowrap;
+  }
+  @media (max-width: 480px) {
+    .hero-actions { gap: 12px; }
+    .hero-actions .btn-primary { padding: 13px 20px; font-size: 14px; }
+    .hero-actions .btn-ghost { padding: 4px 8px; font-size: 14px; }
   }
   .btn-primary {
     background: var(--neon-green);
@@ -2533,8 +2541,8 @@
     position: relative;
     margin-top: 8px;
   }
-  .frequency-card.subscription-card::before {
-    content: "POPULAR • SAVE BIG";
+  .frequency-card.is-best-value::before {
+    content: "BEST VALUE";
     position: absolute;
     top: -8px;
     right: 12px;
@@ -3207,8 +3215,8 @@
 
   @media (max-width: 768px) {
     .final-cta { padding: 60px 24px; }
-    .final-cta-actions { flex-direction: column; width: 100%; }
-    .final-cta-actions a { width: 100%; text-align: center; }
+    .final-cta-actions { flex-direction: row; flex-wrap: nowrap; justify-content: center; gap: 14px; }
+    .final-cta-actions a { white-space: nowrap; }
   }
 
 
@@ -3258,13 +3266,17 @@
   .trust-split-banner {
     max-width: 780px;
     margin: 0 auto 28px;
-    padding: 14px 20px;
-    background: rgba(58, 29, 109, 0.06);
-    border-left: 3px solid var(--primary-purple);
+    padding: 15px 22px;
+    background: linear-gradient(90deg, #FFFBEB 0%, #FEF3C7 100%);
+    border: 1px solid #FCD34D;
+    border-left: 4px solid #EA580C;
     font-size: 14.5px;
     line-height: 1.55;
-    color: var(--deep-purple);
+    color: #451A03;
     text-align: left;
+  }
+  .trust-split-banner strong {
+    color: #9A3412;
   }
   .plan-grid-two {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
@@ -3455,11 +3467,15 @@
   .modal-trust-strip {
     margin-top: 14px;
     padding: 12px 14px;
-    background: rgba(58, 29, 109, 0.06);
-    border-left: 3px solid var(--primary-purple);
+    background: linear-gradient(90deg, #FFFBEB 0%, #FEF3C7 100%);
+    border: 1px solid #FCD34D;
+    border-left: 4px solid #EA580C;
     font-size: 13px;
     line-height: 1.5;
-    color: var(--deep-purple);
+    color: #451A03;
+  }
+  .modal-trust-strip strong {
+    color: #9A3412;
   }
   .day-pills {
     display: flex;

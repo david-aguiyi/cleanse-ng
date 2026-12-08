@@ -693,6 +693,7 @@ function updateFrequencyCards() {
     const card = document.createElement('div');
     card.className = 'frequency-card';
     if (code !== 'ONE_TIME') card.classList.add('subscription-card');
+    if (code === 'MONTHLY') card.classList.add('is-best-value');
     if (visitsSelect.value === code) card.classList.add('active');
 
     const priceLine = code === 'ONE_TIME'
@@ -829,15 +830,24 @@ function updateWizardUI() {
   }
 
   if (_currentWizardStep === 1) {
+    if (modalContent) modalContent.classList.add('size-step-active');
+    if (wizardStepSize) wizardStepSize.classList.add('active');
+    pStep1.classList.add('active');
+    if (wizardTitle) wizardTitle.textContent = 'Select home size';
+    wizardBackBtn.style.visibility = 'hidden';
+    wizardNextBtn.style.display = 'none';
+    bookingSubmitBtn.style.display = 'none';
+    if (submitMicro) submitMicro.style.display = 'none';
+  } else if (_currentWizardStep === 2) {
     wizardStepPlan.classList.add('active');
     pStep1.classList.add('active');
     if (wizardTitle) wizardTitle.textContent = 'Pick your plan';
-    wizardBackBtn.style.visibility = 'hidden';
+    wizardBackBtn.style.visibility = 'visible';
     wizardNextBtn.style.display = 'block';
     wizardNextBtn.innerHTML = 'Next: Pick Your Days &rarr;';
     bookingSubmitBtn.style.display = 'none';
     if (submitMicro) submitMicro.style.display = 'none';
-  } else if (_currentWizardStep === 2) {
+  } else if (_currentWizardStep === 3) {
     wizardStepSchedule.classList.add('active');
     pStep1.classList.add('completed');
     pDiv1.style.background = 'var(--neon-green)';
@@ -849,7 +859,7 @@ function updateWizardUI() {
     wizardNextBtn.innerHTML = 'Next: Your Details &rarr;';
     bookingSubmitBtn.style.display = 'none';
     if (submitMicro) submitMicro.style.display = 'none';
-  } else if (_currentWizardStep === 3) {
+  } else if (_currentWizardStep === 4) {
     wizardStepContact.classList.add('active');
     pStep1.classList.add('completed');
     pDiv1.style.background = 'var(--neon-green)';
@@ -1484,15 +1494,13 @@ function openBookingModal(planName) {
     const freq = normalizeFreq(planName);
     if (freq && visitsSelect) visitsSelect.value = freq;
 
-    _currentWizardStep = freq ? 2 : 1;
+    _currentWizardStep = freq ? 3 : 2;
   } else {
     _isPlanPreSelected = false;
     const defaultSize = `${selectedPricingBedrooms || 2} Bedroom`;
     if (apartmentSizeInput) {
-      apartmentSizeInput.value = defaultSize;
-      document.querySelectorAll('.apt-card').forEach(card => {
-        card.classList.toggle('active', card.getAttribute('data-val') === defaultSize);
-      });
+      apartmentSizeInput.value = '';
+      document.querySelectorAll('.apt-card').forEach(card => card.classList.remove('active'));
     }
     if (visitsSelect) visitsSelect.value = 'MONTHLY';
     setPlanValue(`${defaultSize} · ${FREQ_META.MONTHLY.title}`);
@@ -1591,9 +1599,10 @@ function transitionModalSize(actionCallback) {
 
 function changeWizardStep(nextStep, direction) {
   const steps = {
-    1: wizardStepPlan,
-    2: wizardStepSchedule,
-    3: wizardStepContact
+    1: wizardStepSize,
+    2: wizardStepPlan,
+    3: wizardStepSchedule,
+    4: wizardStepContact
   };
 
   const currentStepEl = steps[_currentWizardStep];
@@ -1642,13 +1651,15 @@ if (wizardNextBtn) {
         apartmentSizeInput.reportValidity();
         return;
       }
+      changeWizardStep(2, 'next');
+    } else if (_currentWizardStep === 2) {
       if (!visitsSelect.value) {
         const step1ValMsg = document.getElementById('step1-validation-msg');
         if (step1ValMsg) step1ValMsg.textContent = "Please select a plan option.";
         return;
       }
-      changeWizardStep(2, 'next');
-    } else if (_currentWizardStep === 2) {
+      changeWizardStep(3, 'next');
+    } else if (_currentWizardStep === 3) {
       const freq = normalizeFreq(visitsSelect && visitsSelect.value) || 'MONTHLY';
       const neededDays = freq === 'MONTHLY' ? 2 : 1;
       const pickedDays = getSelectedPreferredDays();
@@ -1679,7 +1690,7 @@ if (wizardNextBtn) {
         return;
       }
 
-      changeWizardStep(3, 'next');
+      changeWizardStep(4, 'next');
     }
   });
 }
@@ -1716,7 +1727,7 @@ if (apartmentSizeInput) {
     handlePlanChange();
   });
 
-  // Handle click on custom apartment size cards — updates prices live in Step 1
+  // Handle click on custom apartment size cards — updates prices and advances to Step 2
   document.addEventListener('click', (e) => {
     const card = e.target.closest('.apt-card');
     if (card) {
@@ -1727,6 +1738,11 @@ if (apartmentSizeInput) {
       setPlanValue(`${val} · ${FREQ_META[freq].title}`);
       updateFrequencyCards();
       updateBookingSummary();
+      if (_currentWizardStep === 1) {
+        setTimeout(() => {
+          changeWizardStep(2, 'next');
+        }, 150);
+      }
     }
   });
 }
