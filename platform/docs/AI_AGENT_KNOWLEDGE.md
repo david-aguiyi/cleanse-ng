@@ -3,7 +3,7 @@
 *Last Updated: December 2026 — Synchronized with Customer Policy (`customer.html`), `llms.txt` and website pricing.*
 
 ## 0. Positioning (lead with this)
-> Cleanse.ng provides routine cleaning in Ibadan. Choose how often we come, and we keep your home in order on that schedule. Every visit is handled by a vetted Cleanse Pro, checked by a Cleanse supervisor, and managed on WhatsApp, so you never have to supervise anyone.
+> Cleanse.ng provides routine cleaning in Ibadan. Choose how often we come, and we keep your home in order on that schedule. Every visit is handled by a vetted cleaner, checked by a Cleanse supervisor, and managed on WhatsApp, so you never have to supervise anyone.
 
 - Describe the service as **scheduled routine cleaning**. Do not call it a "subscription".
 - For accidental damage, refer only to the Customer Policy (report within 24 hours; Cleanse investigates and agrees the outcome with the client). Do not claim third-party or policy coverage beyond this.
@@ -27,7 +27,7 @@ Cleanse.ng serves residential homes across **6 primary zones** in Ibadan:
 *(Requests outside these zones are politely waitlisted.)*
 
 ## 3. Cleaning Supplies
-- **Cleanse provides the cleaning supplies**, and the Cleanse Pro brings them to every visit.
+- **Cleanse provides the cleaning supplies**, and the cleaner brings them to every visit.
 - If a customer would rather the Pro use their own products, they can say so when booking or on WhatsApp.
 - Do not describe supplies as "free". Say they are provided by Cleanse / included in the service.
 

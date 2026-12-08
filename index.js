@@ -728,7 +728,7 @@ function updateModalTrustStrip() {
   const b = currentPlanPrice();
   if (!b) return;
   if (b.freq === 'ONE_TIME') {
-    strip.innerHTML = '<strong>All-in flat rate:</strong> Vetted Cleanse Pro + cleaning supplies included. Paid in full upon confirmation.';
+    strip.innerHTML = '<strong>All-in flat rate:</strong> Vetted cleaner + cleaning supplies included. Paid in full upon confirmation.';
   } else {
     const half = nairaFmt(Math.round(b.total / 2));
     const afterVisit = b.visits === 4 ? 2 : 4;
@@ -842,8 +842,8 @@ function updateBookingSummary() {
 
   summaryPlanName.textContent = `${planTitle} · ${bedrooms} Bedroom Home`;
   summaryExtrasText.textContent = b.freq === 'ONE_TIME'
-    ? `Included: Vetted Cleanse Pro · ${suppliesText}`
-    : `Included: Dedicated Cleanse Pro + backup · ${suppliesText} · Free re-clean guarantee`;
+    ? `Included: Vetted cleaner · ${suppliesText}`
+    : `Included: Dedicated cleaner + backup · ${suppliesText} · Free re-clean guarantee`;
   summaryFrequencyText.textContent = b.freq === 'ONE_TIME'
     ? 'Paid in full upon confirmation'
     : `Monthly rate: ${nairaFmt(b.total)}/mo`;
