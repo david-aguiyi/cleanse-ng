@@ -695,12 +695,12 @@
               </div>
             </div>
 
-            <!-- STEP 2: SCHEDULE -->
-            <div class="booking-wizard-step" id="wizard-step-schedule">
-              <div class="form-row" id="preferred-days-row" style="margin-bottom: 10px;">
+            <!-- STEP 3: CLEANING DAYS & SUPPLIES (Recurring plans only) -->
+            <div class="booking-wizard-step" id="wizard-step-days">
+              <div class="form-row" id="preferred-days-row" style="margin-bottom: 16px;">
                 <div class="form-group full-width">
                   <label id="preferred-days-label"
-                    style="font-family: var(--font-header); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--deep-purple); margin-bottom: 2px; display: block;">Pick 2 days *</label>
+                    style="font-family: var(--font-header); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--deep-purple); margin-bottom: 6px; display: block;">Pick 2 days *</label>
                   <div class="day-pills" id="booking-day-pills">
                     <button type="button" class="day-pill" data-day="Monday">Mon</button>
                     <button type="button" class="day-pill" data-day="Tuesday">Tue</button>
@@ -717,7 +717,29 @@
               <div class="form-row">
                 <div class="form-group full-width">
                   <label
+                    style="font-family: var(--font-header); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--deep-purple); margin-bottom: 6px; display: block;">Cleaning Supplies</label>
+                  <div class="supplies-options">
+                    <label class="supplies-option">
+                      <input type="radio" name="booking-supplies" value="cleanse" checked>
+                      <span>Cleanse brings all supplies (Supplies included)</span>
+                    </label>
+                    <label class="supplies-option">
+                      <input type="radio" name="booking-supplies" value="client">
+                      <span>I prefer my own products</span>
+                    </label>
+                  </div>
+                  <div class="inline-validation-msg" id="step-days-validation-msg"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- STEP 4: TARGET START DATE & ARRIVAL WINDOW -->
+            <div class="booking-wizard-step" id="wizard-step-schedule">
+              <div class="form-row">
+                <div class="form-group full-width">
+                  <label id="calendar-date-label"
                     style="font-family: var(--font-header); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--deep-purple); margin-bottom: 4px; display: block;">Target Start Date *</label>
+                  <p class="day-helper" id="calendar-filter-hint" style="margin: 0 0 8px; display: none;"></p>
                   <div id="calendar-widget-container">
                     <!-- Custom Calendar Widget will render here -->
                   </div>
@@ -737,23 +759,23 @@
                 </div>
               </div>
 
-              <div class="form-row" style="margin-top: 8px;">
+              <div class="form-row" id="schedule-supplies-row" style="display: none; margin-top: 8px;">
                 <div class="form-group full-width">
                   <label
                     style="font-family: var(--font-header); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--deep-purple); margin-bottom: 4px; display: block;">Cleaning Supplies</label>
                   <div class="supplies-options">
                     <label class="supplies-option">
-                      <input type="radio" name="booking-supplies" value="cleanse" checked>
+                      <input type="radio" name="booking-supplies-single" value="cleanse" checked>
                       <span>Cleanse brings all supplies (Supplies included)</span>
                     </label>
                     <label class="supplies-option">
-                      <input type="radio" name="booking-supplies" value="client">
+                      <input type="radio" name="booking-supplies-single" value="client">
                       <span>I prefer my own products</span>
                     </label>
                   </div>
-                  <div class="inline-validation-msg" id="step2-validation-msg"></div>
                 </div>
               </div>
+              <div class="inline-validation-msg" id="step2-validation-msg"></div>
             </div>
 
             <!-- STEP 3: HOME DETAILS & CONFIRM -->

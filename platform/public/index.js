@@ -506,6 +506,7 @@ const scheduleOptions = {
 const bookingSchedulePillsContainer = document.getElementById('booking-schedule-pills');
 const wizardStepSize = document.getElementById('wizard-step-size');
 const wizardStepPlan = document.getElementById('wizard-step-plan');
+const wizardStepDays = document.getElementById('wizard-step-days');
 const wizardStepSchedule = document.getElementById('wizard-step-schedule');
 const wizardStepContact = document.getElementById('wizard-step-contact');
 const wizardStepVerifyLeft = document.getElementById('wizard-step-verify-left');
@@ -580,8 +581,72 @@ function updateSchedulePills(dayOfWeek) {
   });
 }
 
+const DAY_NAME_TO_NUM = {
+  Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6
+};
+
+function getAllowedDayNumbers() {
+  const freq = normalizeFreq(visitsSelect && visitsSelect.value) || 'MONTHLY';
+  if (freq === 'ONE_TIME') return null; // All days allowed
+  const days = getSelectedPreferredDays();
+  return days.map(d => DAY_NAME_TO_NUM[d]).filter(n => typeof n === 'number');
+}
+
+function selectCalendarDate(cellDate, cellDateStr) {
+  bookingDateInput.value = cellDateStr;
+  const formattedDate = cellDate.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+  const disp = document.getElementById('booking-date-display');
+  if (disp) disp.value = formattedDate;
+
+  const slotsContainer = document.getElementById('schedule-slots-container');
+  if (slotsContainer) slotsContainer.style.display = 'block';
+  updateSchedulePills(cellDate.getDay());
+  updateBookingSummary();
+}
+
+function autoSelectNearestMatchingStartDate() {
+  const allowed = getAllowedDayNumbers();
+  if (!allowed || !allowed.length) return;
+
+  // If current date already matches an allowed day and is still available, keep it
+  if (bookingDateInput.value) {
+    const parts = bookingDateInput.value.split('-');
+    if (parts.length === 3) {
+      const existing = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      const { isFullyBooked } = getDayAvailability(bookingDateInput.value, existing.getDay() === 0, getActiveTeamsCount());
+      if (allowed.indexOf(existing.getDay()) > -1 && !isFullyBooked) {
+        return;
+      }
+    }
+  }
+
+  // Otherwise clear old mismatched selection and pick the nearest matching future date
+  bookingDateInput.value = '';
+  const disp = document.getElementById('booking-date-display');
+  if (disp) disp.value = '';
+  bookingScheduleSelect.value = '';
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const activeTeamsCount = getActiveTeamsCount();
+
+  for (let offset = 1; offset <= 35; offset++) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset);
+    if (allowed.indexOf(d.getDay()) === -1) continue;
+    const str = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const { isFullyBooked } = getDayAvailability(str, d.getDay() === 0, activeTeamsCount);
+    if (!isFullyBooked) {
+      calendarYear = d.getFullYear();
+      calendarMonth = d.getMonth();
+      selectCalendarDate(d, str);
+      return;
+    }
+  }
+}
+
 function selectedSuppliesMode() {
-  const checked = document.querySelector('input[name="booking-supplies"]:checked');
+  const checked = document.querySelector('input[name="booking-supplies"]:checked')
+    || document.querySelector('input[name="booking-supplies-single"]:checked');
   return checked ? checked.value : 'cleanse';
 }
 
@@ -637,15 +702,23 @@ function syncPreferredDaysUI() {
         days.push(day);
       }
       hiddenInput.value = days.join(', ');
-      const step2ValMsg = document.getElementById('step2-validation-msg');
-      if (step2ValMsg) step2ValMsg.textContent = '';
+      const stepDaysVal = document.getElementById('step-days-validation-msg');
+      if (stepDaysVal) stepDaysVal.textContent = '';
       syncPreferredDaysUI();
       updateBookingSummary();
     });
   });
 
-  document.querySelectorAll('input[name="booking-supplies"]').forEach(function (radio) {
-    radio.addEventListener('change', updateBookingSummary);
+  function syncSuppliesRadios(val) {
+    document.querySelectorAll('input[name="booking-supplies"], input[name="booking-supplies-single"]').forEach(function (r) {
+      r.checked = (r.value === val);
+    });
+    updateBookingSummary();
+  }
+  document.querySelectorAll('input[name="booking-supplies"], input[name="booking-supplies-single"]').forEach(function (radio) {
+    radio.addEventListener('change', function () {
+      syncSuppliesRadios(radio.value);
+    });
   });
 })();
 
@@ -806,6 +879,7 @@ function updateBookingSummary() {
 function updateWizardUI() {
   if (wizardStepSize) wizardStepSize.classList.remove('active');
   wizardStepPlan.classList.remove('active');
+  if (wizardStepDays) wizardStepDays.classList.remove('active');
   wizardStepSchedule.classList.remove('active');
   wizardStepContact.classList.remove('active');
 
@@ -848,11 +922,11 @@ function updateWizardUI() {
     bookingSubmitBtn.style.display = 'none';
     if (submitMicro) submitMicro.style.display = 'none';
   } else if (_currentWizardStep === 3) {
-    wizardStepSchedule.classList.add('active');
+    if (wizardStepDays) wizardStepDays.classList.add('active');
     pStep1.classList.add('completed');
     pDiv1.style.background = 'var(--neon-green)';
     pStep2.classList.add('active');
-    if (wizardTitle) wizardTitle.textContent = 'When should your Pro come?';
+    if (wizardTitle) wizardTitle.textContent = 'Pick your cleaning days';
     syncPreferredDaysUI();
     wizardBackBtn.style.visibility = 'visible';
     wizardNextBtn.style.display = 'block';
@@ -860,6 +934,42 @@ function updateWizardUI() {
     bookingSubmitBtn.style.display = 'none';
     if (submitMicro) submitMicro.style.display = 'none';
   } else if (_currentWizardStep === 4) {
+    wizardStepSchedule.classList.add('active');
+    pStep1.classList.add('completed');
+    pDiv1.style.background = 'var(--neon-green)';
+    pStep2.classList.add('active');
+
+    const freq = normalizeFreq(visitsSelect && visitsSelect.value) || 'MONTHLY';
+    const filterHint = document.getElementById('calendar-filter-hint');
+    const dateLabel = document.getElementById('calendar-date-label');
+    const singleSupplies = document.getElementById('schedule-supplies-row');
+
+    if (freq === 'ONE_TIME') {
+      if (wizardTitle) wizardTitle.textContent = 'Pick your date & time';
+      if (dateLabel) dateLabel.textContent = 'Preferred Date *';
+      if (filterHint) filterHint.style.display = 'none';
+      if (singleSupplies) singleSupplies.style.display = 'block';
+    } else {
+      if (wizardTitle) wizardTitle.textContent = 'Pick your start date';
+      if (dateLabel) dateLabel.textContent = 'Target Start Date *';
+      const picked = getSelectedPreferredDays();
+      if (filterHint) {
+        filterHint.textContent = picked.length
+          ? 'Showing dates matching: ' + picked.join(' & ')
+          : '';
+        filterHint.style.display = picked.length ? 'block' : 'none';
+      }
+      if (singleSupplies) singleSupplies.style.display = 'none';
+      autoSelectNearestMatchingStartDate();
+    }
+    renderCalendar();
+
+    wizardBackBtn.style.visibility = 'visible';
+    wizardNextBtn.style.display = 'block';
+    wizardNextBtn.innerHTML = 'Next &rarr;';
+    bookingSubmitBtn.style.display = 'none';
+    if (submitMicro) submitMicro.style.display = 'none';
+  } else if (_currentWizardStep === 5) {
     wizardStepContact.classList.add('active');
     pStep1.classList.add('completed');
     pDiv1.style.background = 'var(--neon-green)';
@@ -1363,11 +1473,13 @@ function renderCalendar() {
 
     const activeTeamsCount = getActiveTeamsCount();
     const { isFullyBooked, isPartiallyBooked, slotsLeft } = getDayAvailability(cellDateStr, isCellSunday, activeTeamsCount);
-    const isSelectable = !isCellPast && !isCellToday;
+    const allowedDayNums = getAllowedDayNumbers();
+    const matchesChosenDay = !allowedDayNums || allowedDayNums.indexOf(cellDate.getDay()) > -1;
+    const isSelectable = !isCellPast && !isCellToday && matchesChosenDay;
 
     if (isCellToday) {
       cell.classList.add('today');
-    } else if (isCellPast) {
+    } else if (isCellPast || !matchesChosenDay) {
       cell.classList.add('disabled');
     } else if (isSelectable) {
       if (isFullyBooked) {
@@ -1494,7 +1606,13 @@ function openBookingModal(planName) {
     const freq = normalizeFreq(planName);
     if (freq && visitsSelect) visitsSelect.value = freq;
 
-    _currentWizardStep = freq ? 3 : 2;
+    if (freq === 'ONE_TIME') {
+      _currentWizardStep = 4;
+    } else if (freq) {
+      _currentWizardStep = 3;
+    } else {
+      _currentWizardStep = 2;
+    }
   } else {
     _isPlanPreSelected = false;
     const defaultSize = `${selectedPricingBedrooms || 2} Bedroom`;
@@ -1601,8 +1719,9 @@ function changeWizardStep(nextStep, direction) {
   const steps = {
     1: wizardStepSize,
     2: wizardStepPlan,
-    3: wizardStepSchedule,
-    4: wizardStepContact
+    3: wizardStepDays,
+    4: wizardStepSchedule,
+    5: wizardStepContact
   };
 
   const currentStepEl = steps[_currentWizardStep];
@@ -1658,21 +1777,24 @@ if (wizardNextBtn) {
         if (step1ValMsg) step1ValMsg.textContent = "Please select a plan option.";
         return;
       }
-      changeWizardStep(3, 'next');
+      const freq = normalizeFreq(visitsSelect.value) || 'MONTHLY';
+      changeWizardStep(freq === 'ONE_TIME' ? 4 : 3, 'next');
     } else if (_currentWizardStep === 3) {
       const freq = normalizeFreq(visitsSelect && visitsSelect.value) || 'MONTHLY';
       const neededDays = freq === 'MONTHLY' ? 2 : 1;
       const pickedDays = getSelectedPreferredDays();
-      const step2ValMsg = document.getElementById('step2-validation-msg');
+      const stepDaysVal = document.getElementById('step-days-validation-msg');
 
       if (pickedDays.length < neededDays) {
-        if (step2ValMsg) step2ValMsg.textContent = neededDays === 2 ? 'Please pick 2 preferred cleaning days.' : 'Please pick your preferred cleaning day.';
+        if (stepDaysVal) stepDaysVal.textContent = neededDays === 2 ? 'Please pick 2 preferred cleaning days.' : 'Please pick your preferred cleaning day.';
         return;
       }
-
+      changeWizardStep(4, 'next');
+    } else if (_currentWizardStep === 4) {
+      const step2ValMsg = document.getElementById('step2-validation-msg');
       const dateVal = bookingDateInput.value;
       if (!dateVal) {
-        if (step2ValMsg) step2ValMsg.textContent = "Please select your target start date.";
+        if (step2ValMsg) step2ValMsg.textContent = "Please select a date on the calendar.";
         return;
       }
 
@@ -1685,12 +1807,18 @@ if (wizardNextBtn) {
         return;
       }
 
+      const allowedDayNums = getAllowedDayNumbers();
+      if (allowedDayNums && allowedDayNums.indexOf(selectedD.getDay()) === -1) {
+        if (step2ValMsg) step2ValMsg.textContent = "Please choose a start date that matches your selected cleaning day(s).";
+        return;
+      }
+
       if (!bookingScheduleSelect.value) {
         if (step2ValMsg) step2ValMsg.textContent = "Please select an arrival window.";
         return;
       }
 
-      changeWizardStep(4, 'next');
+      changeWizardStep(5, 'next');
     }
   });
 }
@@ -1699,6 +1827,9 @@ if (wizardBackBtn) {
   wizardBackBtn.addEventListener('click', () => {
     if (_currentWizardStep === 1) {
       closeBookingModal();
+    } else if (_currentWizardStep === 4) {
+      const freq = normalizeFreq(visitsSelect && visitsSelect.value) || 'MONTHLY';
+      changeWizardStep(freq === 'ONE_TIME' ? 2 : 3, 'back');
     } else {
       changeWizardStep(_currentWizardStep - 1, 'back');
     }
