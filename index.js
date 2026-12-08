@@ -243,8 +243,24 @@ function updatePricing(bedrooms, animateIndicator) {
     if (!cell) return;
     const priceEl = card.querySelector('.price-val');
     if (priceEl) priceEl.textContent = nairaFmt(cell.total);
+    const halfEl = card.querySelector('.pc-start-half');
+    if (halfEl && cell.visits > 1) {
+      const half = Math.round(cell.total / 2);
+      const afterVisit = cell.visits === 4 ? 2 : 4;
+      halfEl.innerHTML = 'Start today with ' + nairaFmt(half) + ' <span style="font-weight: 400;">(balance after visit ' + afterVisit + ')</span>';
+    }
     const perCleanEl = card.querySelector('.pc-per-clean');
-    if (perCleanEl) perCleanEl.textContent = nairaFmt(Math.round(cell.total / cell.visits)) + ' per clean';
+    if (perCleanEl) {
+      const perCleanText = nairaFmt(Math.round(cell.total / cell.visits)) + '/clean';
+      const saving = row.ONE_TIME.total * cell.visits - cell.total;
+      if (selectedPricingBedrooms === 1 && freq === 'WEEKLY') {
+        perCleanEl.textContent = 'Fixed weekly slot';
+      } else if (saving > 0) {
+        perCleanEl.textContent = perCleanText + ' · Save ' + nairaFmt(saving) + '/mo';
+      } else {
+        perCleanEl.textContent = perCleanText;
+      }
+    }
     const savingsEl = card.querySelector('.pc-savings');
     if (savingsEl) {
       const saving = row.ONE_TIME.total * cell.visits - cell.total;
@@ -564,27 +580,113 @@ function updateSchedulePills(dayOfWeek) {
   });
 }
 
+function selectedSuppliesMode() {
+  const checked = document.querySelector('input[name="booking-supplies"]:checked');
+  return checked ? checked.value : 'cleanse';
+}
+
+function getSelectedPreferredDays() {
+  const input = document.getElementById('booking-preferred-days');
+  if (!input || !input.value) return [];
+  return input.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+}
+
+function syncPreferredDaysUI() {
+  const container = document.getElementById('booking-day-pills');
+  const label = document.getElementById('preferred-days-label');
+  const helper = document.getElementById('preferred-days-helper');
+  const hiddenInput = document.getElementById('booking-preferred-days');
+  if (!container) return;
+
+  const freq = normalizeFreq(visitsSelect && visitsSelect.value) || 'MONTHLY';
+  const maxDays = freq === 'MONTHLY' ? 2 : 1;
+
+  if (label) label.textContent = maxDays === 2 ? 'Pick 2 days *' : 'Pick your day *';
+  if (helper) helper.style.display = maxDays === 2 ? 'block' : 'none';
+
+  let days = getSelectedPreferredDays();
+  if (days.length > maxDays) {
+    days = days.slice(0, maxDays);
+    if (hiddenInput) hiddenInput.value = days.join(', ');
+  }
+
+  container.querySelectorAll('.day-pill').forEach(function (pill) {
+    const day = pill.getAttribute('data-day');
+    pill.classList.toggle('active', days.indexOf(day) > -1);
+  });
+}
+
+(function initDayPills() {
+  const container = document.getElementById('booking-day-pills');
+  const hiddenInput = document.getElementById('booking-preferred-days');
+  if (!container || !hiddenInput) return;
+
+  container.querySelectorAll('.day-pill').forEach(function (pill) {
+    pill.addEventListener('click', function () {
+      const day = pill.getAttribute('data-day');
+      const freq = normalizeFreq(visitsSelect && visitsSelect.value) || 'MONTHLY';
+      const maxDays = freq === 'MONTHLY' ? 2 : 1;
+      let days = getSelectedPreferredDays();
+      const idx = days.indexOf(day);
+      if (idx > -1) {
+        days.splice(idx, 1);
+      } else if (maxDays === 1) {
+        days = [day];
+      } else {
+        if (days.length >= maxDays) days.shift();
+        days.push(day);
+      }
+      hiddenInput.value = days.join(', ');
+      const step2ValMsg = document.getElementById('step2-validation-msg');
+      if (step2ValMsg) step2ValMsg.textContent = '';
+      syncPreferredDaysUI();
+      updateBookingSummary();
+    });
+  });
+
+  document.querySelectorAll('input[name="booking-supplies"]').forEach(function (radio) {
+    radio.addEventListener('change', updateBookingSummary);
+  });
+})();
+
+function updateModalTrustStrip() {
+  const strip = document.getElementById('modal-trust-strip');
+  if (!strip) return;
+  const b = currentPlanPrice();
+  if (!b) return;
+  if (b.freq === 'ONE_TIME') {
+    strip.innerHTML = '<strong>All-in flat rate:</strong> Vetted Cleanse Pro + cleaning supplies included. Paid in full upon confirmation.';
+  } else {
+    const half = nairaFmt(Math.round(b.total / 2));
+    const afterVisit = b.visits === 4 ? 2 : 4;
+    strip.innerHTML = '<strong>Month 1 Trust Split:</strong> Pay <strong>' + half + '</strong> to start. Pay the remaining <strong>' + half + '</strong> only after visit ' + afterVisit + '. Cleaning supplies included on every visit.';
+  }
+}
+
 function updateFrequencyCards() {
   if (!frequencyCardsContainer) return;
   frequencyCardsContainer.innerHTML = '';
 
-  const bedrooms = currentBedrooms();
-  if (!bedrooms || !CLEANSE_PRICING[bedrooms]) {
-    if (frequencySection) frequencySection.style.display = 'none';
-    visitsSelect.required = false;
-    return;
-  }
+  const bedrooms = currentBedrooms() || 2;
+  if (!CLEANSE_PRICING[bedrooms]) return;
 
   if (frequencySection) frequencySection.style.display = 'block';
   visitsSelect.required = true;
 
-  // Normalise / default the selected frequency to a canonical code.
-  visitsSelect.value = normalizeFreq(visitsSelect.value) || 'ONE_TIME';
+  // Normalise / default the selected frequency to MONTHLY (Twice a Week)
+  visitsSelect.value = normalizeFreq(visitsSelect.value) || 'MONTHLY';
 
   const sizeLabel = bedrooms + ' Bedroom';
+  const modalOrder = ['MONTHLY', 'WEEKLY', 'ONE_TIME'];
+  const modalLabels = {
+    MONTHLY: { title: 'Twice a Week', subtitle: 'Best Value · 8 visits/mo' },
+    WEEKLY: { title: 'Once a Week', subtitle: '4 visits/mo' },
+    ONE_TIME: { title: 'Single Visit', subtitle: 'One-off · Paid in full' }
+  };
 
-  FREQ_ORDER.forEach(function (code) {
+  modalOrder.forEach(function (code) {
     const meta = FREQ_META[code];
+    const lbl = modalLabels[code];
     const cell = CLEANSE_PRICING[bedrooms][code];
     if (!cell) return;
 
@@ -594,15 +696,15 @@ function updateFrequencyCards() {
     if (visitsSelect.value === code) card.classList.add('active');
 
     const priceLine = code === 'ONE_TIME'
-      ? nairaFmt(cell.total)
-      : nairaFmt(cell.total) + ' / mo';
+      ? nairaFmt(cell.total) + '/visit'
+      : nairaFmt(cell.total) + '/mo · Start with ' + nairaFmt(Math.round(cell.total / 2));
 
     card.innerHTML =
       '<div class="frequency-card-left">' +
         '<div class="frequency-radio-circle">✓</div>' +
         '<div class="frequency-card-details">' +
-          '<span class="frequency-card-title">' + meta.title + '</span>' +
-          '<span class="frequency-card-subtitle">' + meta.subtitle + '</span>' +
+          '<span class="frequency-card-title">' + lbl.title + '</span>' +
+          '<span class="frequency-card-subtitle">' + lbl.subtitle + '</span>' +
         '</div>' +
       '</div>' +
       '<span class="frequency-card-price">' + priceLine + '</span>';
@@ -616,6 +718,8 @@ function updateFrequencyCards() {
       setPlanValue(sizeLabel + ' · ' + meta.title);
       const step1ValMsg = document.getElementById('step1-validation-msg');
       if (step1ValMsg) step1ValMsg.textContent = '';
+      updateModalTrustStrip();
+      syncPreferredDaysUI();
       updateBookingSummary();
     });
 
@@ -624,15 +728,15 @@ function updateFrequencyCards() {
 
   // Keep planInput in sync with the current selection.
   setPlanValue(sizeLabel + ' · ' + FREQ_META[visitsSelect.value].title);
-
-  let noticeEl = document.getElementById('frequency-promo-notice');
-  if (noticeEl) noticeEl.remove();
+  updateModalTrustStrip();
+  syncPreferredDaysUI();
 }
 
 function updateBookingSummary() {
   const preferredDate = document.getElementById('booking-date-display').value;
   const schedule = bookingScheduleSelect.value;
-  const propertyTypeVal = document.getElementById('booking-property') ? document.getElementById('booking-property').value : 'Flat';
+  const preferredDays = document.getElementById('booking-preferred-days') ? document.getElementById('booking-preferred-days').value : '';
+  const suppliesMode = selectedSuppliesMode();
 
   const summaryPlanName = document.getElementById('summary-plan-name');
   const summaryExtrasText = document.getElementById('summary-extras-text');
@@ -649,7 +753,7 @@ function updateBookingSummary() {
 
   if (!bedrooms || !b) {
     summaryPlanName.textContent = "No Plan Selected";
-    summaryExtrasText.textContent = "Extras: -";
+    summaryExtrasText.textContent = "Included: -";
     summaryFrequencyText.textContent = "-";
     summaryMetaSched.style.display = 'none';
     summaryBreakdown.style.display = 'none';
@@ -657,36 +761,44 @@ function updateBookingSummary() {
     return;
   }
 
-  let propertyType = propertyTypeVal || "Flat";
-  const meta = FREQ_META[b.freq];
+  const suppliesText = suppliesMode === 'cleanse' ? 'Cleaning supplies' : 'Using your own products';
+  const planTitle = b.freq === 'ONE_TIME'
+    ? 'Single Visit Clean'
+    : (b.freq === 'WEEKLY' ? 'Once a Week (4 visits/mo)' : 'Twice a Week (8 visits/mo)');
 
-  summaryPlanName.textContent = `${bedrooms} Bedroom ${propertyType}`;
-  summaryExtrasText.textContent = `Plan: ${meta.title}`;
+  summaryPlanName.textContent = `${planTitle} · ${bedrooms} Bedroom Home`;
+  summaryExtrasText.textContent = b.freq === 'ONE_TIME'
+    ? `Included: Vetted Cleanse Pro · ${suppliesText}`
+    : `Included: Dedicated Cleanse Pro + backup · ${suppliesText} · Free re-clean guarantee`;
   summaryFrequencyText.textContent = b.freq === 'ONE_TIME'
-    ? '(Single visit)'
-    : `(${meta.subtitle})`;
+    ? 'Paid in full upon confirmation'
+    : `Monthly rate: ${nairaFmt(b.total)}/mo`;
 
   // Schedule text
-  if (preferredDate && schedule) {
-    summarySchedText.textContent = `${preferredDate} (${schedule})`;
-    summaryMetaSched.style.display = 'flex';
-  } else if (preferredDate) {
-    summarySchedText.textContent = `${preferredDate}`;
+  const schedParts = [];
+  if (preferredDays) schedParts.push(preferredDays);
+  if (schedule) schedParts.push(schedule);
+  if (preferredDate) schedParts.push((b.freq === 'ONE_TIME' ? '' : 'Starts ') + preferredDate);
+
+  if (schedParts.length) {
+    summarySchedText.textContent = schedParts.join(' · ');
     summaryMetaSched.style.display = 'flex';
   } else {
     summaryMetaSched.style.display = 'none';
   }
 
-  // Total only — no itemised split.
+  // Total section
   summaryBreakdown.style.display = 'flex';
-  summaryTotal.textContent = nairaFmt(b.total);
-  if (summaryTotalLabel) {
-    summaryTotalLabel.textContent = b.freq === 'ONE_TIME' ? 'Total' : 'Total / month';
-  }
-  if (summaryTotalNote) {
-    summaryTotalNote.textContent = b.freq === 'ONE_TIME'
-      ? ''
-      : `${b.visits} visits/month · ${nairaFmt(Math.round(b.total / b.visits))} per clean`;
+  if (b.freq === 'ONE_TIME') {
+    summaryTotal.textContent = nairaFmt(b.total);
+    if (summaryTotalLabel) summaryTotalLabel.textContent = 'Total due (paid in full)';
+    if (summaryTotalNote) summaryTotalNote.textContent = '';
+  } else {
+    const half = Math.round(b.total / 2);
+    const afterVisit = b.visits === 4 ? 2 : 4;
+    summaryTotal.textContent = nairaFmt(half);
+    if (summaryTotalLabel) summaryTotalLabel.textContent = 'Due to start Month 1 (50%)';
+    if (summaryTotalNote) summaryTotalNote.textContent = `Balance of ${nairaFmt(half)} due after visit ${afterVisit}`;
   }
 }
 
@@ -696,9 +808,6 @@ function updateWizardUI() {
   wizardStepSchedule.classList.remove('active');
   wizardStepContact.classList.remove('active');
 
-  const wizardStepVerifyLeft = document.getElementById('wizard-step-verify-left');
-  if (wizardStepVerifyLeft) wizardStepVerifyLeft.classList.remove('active');
-
   pStep1.className = 'progress-step';
   pStep2.className = 'progress-step';
   pStep3.className = 'progress-step';
@@ -707,111 +816,51 @@ function updateWizardUI() {
 
   const wizardTitle = document.getElementById('wizard-title');
   const wizardSubtitle = document.getElementById('wizard-subtitle');
-  const modalLeft = document.querySelector('.booking-modal-left');
-
+  const submitMicro = document.getElementById('wizard-submit-micro');
   const standardSummary = document.getElementById('standard-summary-panel');
-  const verifySummary = document.getElementById('wizard-step-verify-right');
-
-  // Common UI reset for modal content layout on steps 1-4 vs step 5
   const modalContent = document.querySelector('.booking-modal-content');
   if (modalContent) {
-    modalContent.classList.remove('mobile-show-summary');
-    modalContent.classList.remove('verify-step-active');
-    modalContent.classList.remove('size-step-active');
+    modalContent.classList.remove('mobile-show-summary', 'verify-step-active', 'size-step-active');
   }
-  if (modalLeft) modalLeft.style.background = '';
+  if (standardSummary) standardSummary.style.display = 'flex';
+
+  if (wizardSubtitle) {
+    wizardSubtitle.textContent = 'Takes under 2 minutes · Supplies included · Confirmed on WhatsApp';
+  }
 
   if (_currentWizardStep === 1) {
-    if (modalContent) {
-      modalContent.classList.add('size-step-active');
-    }
-    if (wizardStepSize) wizardStepSize.classList.add('active');
-    pStep1.classList.add('active');
-
-    if (wizardTitle) wizardTitle.textContent = "Select a Service";
-    if (wizardSubtitle) wizardSubtitle.textContent = "";
-
-    if (standardSummary) standardSummary.style.display = 'flex';
-    if (verifySummary) verifySummary.style.display = 'none';
-
-    if (isPromoFlow) {
-      wizardBackBtn.style.visibility = 'visible'; // Show back button to allow returning to promo popup
-    } else {
-      wizardBackBtn.style.visibility = 'hidden'; // Hide back button for standard bookings
-    }
-    wizardNextBtn.style.display = 'none'; // Auto-advances when a size is clicked
-    bookingSubmitBtn.style.display = 'none';
-  } else if (_currentWizardStep === 2) {
     wizardStepPlan.classList.add('active');
-    pStep1.classList.add('active'); // Still step 1 of progress bar
-
-    if (wizardTitle) wizardTitle.textContent = "Select Plan";
-    if (wizardSubtitle) wizardSubtitle.textContent = "";
-
-    if (standardSummary) standardSummary.style.display = 'flex';
-    if (verifySummary) verifySummary.style.display = 'none';
-
-    wizardBackBtn.style.visibility = 'visible';
+    pStep1.classList.add('active');
+    if (wizardTitle) wizardTitle.textContent = 'Pick your plan';
+    wizardBackBtn.style.visibility = 'hidden';
     wizardNextBtn.style.display = 'block';
+    wizardNextBtn.innerHTML = 'Next: Pick Your Days &rarr;';
     bookingSubmitBtn.style.display = 'none';
-  } else if (_currentWizardStep === 3) {
+    if (submitMicro) submitMicro.style.display = 'none';
+  } else if (_currentWizardStep === 2) {
     wizardStepSchedule.classList.add('active');
     pStep1.classList.add('completed');
     pDiv1.style.background = 'var(--neon-green)';
     pStep2.classList.add('active');
-
-    if (wizardTitle) wizardTitle.textContent = "Select Date & Time";
-    if (wizardSubtitle) wizardSubtitle.textContent = "Choose when you'd like our team to arrive.";
-
-    if (standardSummary) standardSummary.style.display = 'flex';
-    if (verifySummary) verifySummary.style.display = 'none';
-
+    if (wizardTitle) wizardTitle.textContent = 'When should your Pro come?';
+    syncPreferredDaysUI();
     wizardBackBtn.style.visibility = 'visible';
     wizardNextBtn.style.display = 'block';
+    wizardNextBtn.innerHTML = 'Next: Your Details &rarr;';
     bookingSubmitBtn.style.display = 'none';
-  } else if (_currentWizardStep === 4) {
+    if (submitMicro) submitMicro.style.display = 'none';
+  } else if (_currentWizardStep === 3) {
     wizardStepContact.classList.add('active');
     pStep1.classList.add('completed');
     pDiv1.style.background = 'var(--neon-green)';
     pStep2.classList.add('completed');
     pDiv2.style.background = 'var(--neon-green)';
     pStep3.classList.add('active');
-
-    if (wizardTitle) wizardTitle.textContent = "Your Contact Details";
-    if (wizardSubtitle) wizardSubtitle.textContent = "Let us know how to contact you and any preferences.";
-
-    if (standardSummary) standardSummary.style.display = 'flex';
-    if (verifySummary) verifySummary.style.display = 'none';
-
-    wizardBackBtn.style.visibility = 'visible';
-    wizardNextBtn.style.display = 'block';
-    bookingSubmitBtn.style.display = 'none';
-  } else if (_currentWizardStep === 5) {
-    if (wizardStepVerifyLeft) wizardStepVerifyLeft.classList.add('active');
-    pStep1.classList.add('completed');
-    pDiv1.style.background = 'var(--neon-green)';
-    pStep2.classList.add('completed');
-    pDiv2.style.background = 'var(--neon-green)';
-    pStep3.classList.add('completed');
-
-    if (wizardTitle) wizardTitle.textContent = "";
-    if (wizardSubtitle) wizardSubtitle.textContent = "";
-
-    if (standardSummary) standardSummary.style.display = 'none';
-    if (verifySummary) verifySummary.style.display = 'flex';
-    if (modalLeft) modalLeft.style.background = '#f2f6ff';
-
-    if (modalContent) {
-      modalContent.classList.add('mobile-show-summary');
-      modalContent.classList.add('verify-step-active');
-    }
-
-    updateVerifyStepDetails();
-
+    if (wizardTitle) wizardTitle.textContent = 'Where are we cleaning?';
     wizardBackBtn.style.visibility = 'visible';
     wizardNextBtn.style.display = 'none';
     bookingSubmitBtn.style.display = 'block';
-    bookingSubmitBtn.textContent = "Confirm Booking";
+    if (submitMicro) submitMicro.style.display = 'block';
   }
 }
 
@@ -1399,11 +1448,16 @@ function openBookingModal(planName) {
   if (slotsContainer) slotsContainer.style.display = 'none';
 
   const agreeCheckbox = document.getElementById('booking-agree-policy');
-  if (agreeCheckbox) agreeCheckbox.checked = false;
+  if (agreeCheckbox) agreeCheckbox.checked = true;
 
   // Restore session state
   if (typeof restoreSessionState === 'function') {
     restoreSessionState(planName);
+  }
+
+  const apartmentSizeGroup = document.getElementById('apartment-size-group');
+  if (apartmentSizeGroup) {
+    apartmentSizeGroup.style.display = 'block';
   }
 
   if (planName) {
@@ -1420,36 +1474,28 @@ function openBookingModal(planName) {
     planInput.value = planName;
     _isPlanPreSelected = true;
 
-    // Hide apartment size selector group since the size has been pre-selected
-    const apartmentSizeGroup = document.getElementById('apartment-size-group');
-    if (apartmentSizeGroup) {
-      apartmentSizeGroup.style.display = 'none';
-    }
-
-    // If the plan already carries a resolvable frequency (e.g. booked from a
-    // pricing card with the Per visit / Once a week / Twice a week toggle set),
-    // skip BOTH the size and plan steps and go straight to Date/Time.
-    if (planName.includes('Custom Plan') || normalizeFreq(planName)) {
-      _currentWizardStep = 3; // Skip Size + Plan selection, go straight to Date/Time
-    } else {
-      _currentWizardStep = 2; // Size known; go to Plan selection to pick frequency
-    }
-  } else {
-    planInput.value = "";
+    const br = bedroomsFromText(planName) || selectedPricingBedrooms || 2;
     if (apartmentSizeInput) {
-      apartmentSizeInput.value = "";
-      // Sync custom cards active class to clear them
-      const aptCards = document.querySelectorAll('.apt-card');
-      aptCards.forEach(card => card.classList.remove('active'));
+      apartmentSizeInput.value = `${br} Bedroom`;
+      document.querySelectorAll('.apt-card').forEach(card => {
+        card.classList.toggle('active', card.getAttribute('data-val') === `${br} Bedroom`);
+      });
     }
+    const freq = normalizeFreq(planName);
+    if (freq && visitsSelect) visitsSelect.value = freq;
+
+    _currentWizardStep = freq ? 2 : 1;
+  } else {
     _isPlanPreSelected = false;
-
-    // Show apartment size selector group for general bookings
-    const apartmentSizeGroup = document.getElementById('apartment-size-group');
-    if (apartmentSizeGroup) {
-      apartmentSizeGroup.style.display = 'block';
+    const defaultSize = `${selectedPricingBedrooms || 2} Bedroom`;
+    if (apartmentSizeInput) {
+      apartmentSizeInput.value = defaultSize;
+      document.querySelectorAll('.apt-card').forEach(card => {
+        card.classList.toggle('active', card.getAttribute('data-val') === defaultSize);
+      });
     }
-
+    if (visitsSelect) visitsSelect.value = 'MONTHLY';
+    setPlanValue(`${defaultSize} · ${FREQ_META.MONTHLY.title}`);
     _currentWizardStep = 1;
   }
 
@@ -1545,11 +1591,9 @@ function transitionModalSize(actionCallback) {
 
 function changeWizardStep(nextStep, direction) {
   const steps = {
-    1: wizardStepSize,
-    2: wizardStepPlan,
-    3: wizardStepSchedule,
-    4: wizardStepContact,
-    5: wizardStepVerifyLeft
+    1: wizardStepPlan,
+    2: wizardStepSchedule,
+    3: wizardStepContact
   };
 
   const currentStepEl = steps[_currentWizardStep];
@@ -1598,106 +1642,44 @@ if (wizardNextBtn) {
         apartmentSizeInput.reportValidity();
         return;
       }
-      changeWizardStep(2, 'next');
-    } else if (_currentWizardStep === 2) {
-      if (!planInput.checkValidity()) {
-        planInput.reportValidity();
-        return;
-      }
-      if (!isRoutinePlanLabel(planInput.value) && !visitsSelect.value) {
+      if (!visitsSelect.value) {
         const step1ValMsg = document.getElementById('step1-validation-msg');
         if (step1ValMsg) step1ValMsg.textContent = "Please select a plan option.";
         return;
       }
-      const propSelect = document.getElementById('booking-property');
-      if (propSelect && propSelect.required && !propSelect.value) {
-        propSelect.reportValidity();
-        return;
-      }
-      changeWizardStep(3, 'next');
-    } else if (_currentWizardStep === 3) {
-      // Validate date selected
-      const dateVal = bookingDateInput.value;
-      if (!dateVal) {
-        const step2ValMsg = document.getElementById('step2-validation-msg');
-        if (step2ValMsg) step2ValMsg.textContent = "Please select a preferred date on the calendar.";
+      changeWizardStep(2, 'next');
+    } else if (_currentWizardStep === 2) {
+      const freq = normalizeFreq(visitsSelect && visitsSelect.value) || 'MONTHLY';
+      const neededDays = freq === 'MONTHLY' ? 2 : 1;
+      const pickedDays = getSelectedPreferredDays();
+      const step2ValMsg = document.getElementById('step2-validation-msg');
+
+      if (pickedDays.length < neededDays) {
+        if (step2ValMsg) step2ValMsg.textContent = neededDays === 2 ? 'Please pick 2 preferred cleaning days.' : 'Please pick your preferred cleaning day.';
         return;
       }
 
-      // Safety block for same-day
+      const dateVal = bookingDateInput.value;
+      if (!dateVal) {
+        if (step2ValMsg) step2ValMsg.textContent = "Please select your target start date.";
+        return;
+      }
+
       const selectedD = new Date(dateVal);
       selectedD.setHours(0, 0, 0, 0);
       const todayD = new Date();
       todayD.setHours(0, 0, 0, 0);
       if (selectedD.getTime() === todayD.getTime()) {
-        const step2ValMsg = document.getElementById('step2-validation-msg');
         if (step2ValMsg) step2ValMsg.textContent = "Same-day bookings are not allowed. Please select a future date.";
         return;
       }
 
       if (!bookingScheduleSelect.value) {
-        const step2ValMsg = document.getElementById('step2-validation-msg');
-        if (step2ValMsg) step2ValMsg.textContent = "Please select a preferred schedule slot.";
+        if (step2ValMsg) step2ValMsg.textContent = "Please select an arrival window.";
         return;
       }
 
-      changeWizardStep(4, 'next');
-    } else if (_currentWizardStep === 4) {
-      // Validate step 4 fields: Name, Email, Phone, Location
-      const nameInput = document.getElementById('booking-name');
-      const emailInput = document.getElementById('booking-email');
-      const phoneInput = document.getElementById('booking-phone');
-      const locationInput = document.getElementById('booking-location');
-      const policyCheckbox = document.getElementById('booking-agree-policy');
-
-      if (!nameInput.checkValidity()) {
-        nameInput.reportValidity();
-        return;
-      }
-      if (!emailInput.checkValidity()) {
-        emailInput.reportValidity();
-        return;
-      }
-      if (!phoneInput.checkValidity()) {
-        phoneInput.reportValidity();
-        return;
-      }
-      // Area is required; if it were skipped here, the final submit would be
-      // silently blocked by the browser once this step is hidden.
-      const areaSelect = document.getElementById('booking-area');
-      if (areaSelect && !areaSelect.checkValidity()) {
-        areaSelect.reportValidity();
-        return;
-      }
-      if (!locationInput.checkValidity()) {
-        locationInput.reportValidity();
-        return;
-      }
-
-      // Explicit format validation
-      if (nameInput.value.trim().length < 2) {
-        const step3ValMsg = document.getElementById('step3-validation-msg');
-        if (step3ValMsg) step3ValMsg.textContent = 'Please enter a valid name (at least 2 characters).';
-        return;
-      }
-      if (!_validateEmail(emailInput.value.trim())) {
-        const step3ValMsg = document.getElementById('step3-validation-msg');
-        if (step3ValMsg) step3ValMsg.textContent = 'Please enter a valid email address.';
-        return;
-      }
-      if (!_validatePhone(phoneInput.value.trim())) {
-        const step3ValMsg = document.getElementById('step3-validation-msg');
-        if (step3ValMsg) step3ValMsg.textContent = 'Please enter a valid phone number (7-15 digits).';
-        return;
-      }
-
-      if (policyCheckbox && !policyCheckbox.checked) {
-        const step3ValMsg = document.getElementById('step3-validation-msg');
-        if (step3ValMsg) step3ValMsg.textContent = "Please agree to the Customer Policy to proceed.";
-        return;
-      }
-
-      changeWizardStep(5, 'next');
+      changeWizardStep(3, 'next');
     }
   });
 }
@@ -1734,20 +1716,17 @@ if (apartmentSizeInput) {
     handlePlanChange();
   });
 
-  // Handle click on custom apartment size cards
+  // Handle click on custom apartment size cards — updates prices live in Step 1
   document.addEventListener('click', (e) => {
     const card = e.target.closest('.apt-card');
     if (card) {
       const val = card.getAttribute('data-val');
       apartmentSizeInput.value = val;
-      apartmentSizeInput.dispatchEvent(new Event('change'));
-
-      // Auto-advance to Step 2 with a short click feedback delay
-      if (_currentWizardStep === 1) {
-        setTimeout(() => {
-          changeWizardStep(2, 'next');
-        }, 150);
-      }
+      document.querySelectorAll('.apt-card').forEach(c => c.classList.toggle('active', c === card));
+      const freq = normalizeFreq(visitsSelect && visitsSelect.value) || 'MONTHLY';
+      setPlanValue(`${val} · ${FREQ_META[freq].title}`);
+      updateFrequencyCards();
+      updateBookingSummary();
     }
   });
 }
@@ -1861,20 +1840,19 @@ if (bookingForm) {
     e.preventDefault();
 
     // Clear any previous submit validation message
-    const step4Val = document.getElementById('step4-validation-msg');
-    if (step4Val) step4Val.textContent = '';
+    const step3Val = document.getElementById('step3-validation-msg');
+    if (step3Val) step3Val.textContent = '';
 
     // Validate policy checkbox
     const agreeCheckbox = document.getElementById('booking-agree-policy');
     if (agreeCheckbox && !agreeCheckbox.checked) {
-      if (step4Val) step4Val.textContent = "Please agree to the Customer Policy before submitting.";
+      if (step3Val) step3Val.textContent = "Please agree to the Customer Policy before submitting.";
       return;
     }
 
     // ─── Security: Honeypot check ───
     const honeypot = document.getElementById('booking-website');
     if (honeypot && honeypot.value) {
-      // Bot detected — show fake success, don't actually send
       formContainer.style.display = 'none';
       successContainer.classList.add('active');
       document.getElementById('success-whatsapp-btn').href = '#';
@@ -1883,84 +1861,99 @@ if (bookingForm) {
 
     // ─── Security: Timing guard ───
     if (_modalOpenTime && (Date.now() - _modalOpenTime < _sc.minFormTimeMs)) {
-      if (step4Val) step4Val.textContent = 'Please take a moment to review your details before submitting.';
+      if (step3Val) step3Val.textContent = 'Please take a moment to review your details before submitting.';
       return;
     }
 
     // ─── Security: Rate limiting ───
     if (!_checkRateLimit()) {
-      if (step4Val) step4Val.textContent = "You've submitted multiple bookings recently. Please wait a few minutes before trying again.";
+      if (step3Val) step3Val.textContent = "You've submitted multiple bookings recently. Please wait a few minutes before trying again.";
       return;
     }
 
     // Extract and sanitize values
     const selectedPlan = _sanitize(planInput.value, 100);
     const fullName = _sanitize(document.getElementById('booking-name').value, 100);
-    const email = document.getElementById('booking-email').value.trim();
     const phone = document.getElementById('booking-phone').value.trim();
     const location = _sanitize(document.getElementById('booking-location').value, 200);
-
-    const propertyTypeVal = document.getElementById('booking-property') ? document.getElementById('booking-property').value : 'Flat';
-    const propertyType = isRoutinePlanLabel(selectedPlan)
-      ? 'Routine Cleaning'
-      : (_sanitize(propertyTypeVal, 50) || 'Flat');
     const preferredDate = _sanitize(document.getElementById('booking-date-display').value, 50);
     const schedule = _sanitize(document.getElementById('booking-schedule').value, 100);
-    const visits = _sanitize(visitsSelect.value || 'Not selected', 100);
-    const preferences = _sanitize(document.getElementById('booking-preferences').value || 'None', 1000);
+    const preferredDays = _sanitize((document.getElementById('booking-preferred-days')?.value || '').replace(/,/g, ' &'), 80);
+    const suppliesMode = selectedSuppliesMode();
+    const suppliesLabel = suppliesMode === 'cleanse' ? 'Cleanse supplies (included)' : 'Using my own products';
+    const preferences = _sanitize(document.getElementById('booking-preferences').value || 'None', 1000) || 'None';
 
     // ─── Security: Input validation ───
     if (fullName.length < 2) {
-      if (step4Val) step4Val.textContent = 'Please enter a valid name (at least 2 characters).';
-      return;
-    }
-    if (!_validateEmail(email)) {
-      if (step4Val) step4Val.textContent = 'Please enter a valid email address.';
+      if (step3Val) step3Val.textContent = 'Please enter a valid name (at least 2 characters).';
       return;
     }
     if (!_validatePhone(phone)) {
-      if (step4Val) step4Val.textContent = 'Please enter a valid phone number (7-15 digits).';
+      if (step3Val) step3Val.textContent = 'Please enter a valid WhatsApp number (7-15 digits).';
+      return;
+    }
+    const areaSelect = document.getElementById('booking-area');
+    if (areaSelect && !areaSelect.value) {
+      if (step3Val) step3Val.textContent = 'Please select your estate or area.';
+      return;
+    }
+    if (location.length < 3) {
+      if (step3Val) step3Val.textContent = 'Please enter your house address & landmark.';
       return;
     }
 
     const sanitizedPhone = phone.replace(/[^\d\s+\-()]/g, '');
-
-    const areaSelect = document.getElementById('booking-area');
     const area = areaSelect && areaSelect.selectedIndex > 0
       ? _sanitize(areaSelect.options[areaSelect.selectedIndex].text, 50)
       : 'Not specified';
 
     // Calculate pricing details from the canonical matrix.
     const waPrice = currentPlanPrice();
-    let homeText = selectedPlan;
-    let planText = visits;
-    let priceDetailsText = "";
-    if (waPrice) {
-      homeText = `${waPrice.bedrooms} Bedroom ${propertyType}`;
-      planText = FREQ_META[waPrice.freq].short;
-      if (waPrice.freq === 'ONE_TIME') {
-        priceDetailsText = `${nairaFmt(waPrice.total)} / visit`;
-      } else {
-        priceDetailsText = `${nairaFmt(waPrice.total)} / month ` +
-          `(${nairaFmt(Math.round(waPrice.total / waPrice.visits))} per clean)`;
-      }
-    } else {
-      priceDetailsText = "To be confirmed";
-    }
+    const bedrooms = waPrice ? waPrice.bedrooms : (currentBedrooms() || 2);
+    const homeText = `${bedrooms} Bedroom`;
 
-    // Construct WhatsApp message template
-    let waMessage = `Hello Cleanse! I'd like to book a clean:\n\n`;
-    waMessage += `• *Home:* ${homeText}\n` +
-      `• *Plan:* ${planText}\n` +
-      `• *Price:* ${priceDetailsText}\n` +
-      `• *Date:* ${preferredDate}\n` +
-      `• *Time:* ${schedule}\n` +
-      `• *Area:* ${area}\n` +
-      `• *Address:* ${location}\n` +
-      `• *Name:* ${fullName}\n` +
-      `• *Phone:* ${sanitizedPhone}\n` +
-      `• *Email:* ${email}\n` +
-      `• *Notes:* ${preferences}`;
+    let waMessage = '';
+    if (waPrice && waPrice.freq === 'ONE_TIME') {
+      // Template B: Single Visit Clean
+      waMessage =
+        `Hi Cleanse! I'd like to book a single visit clean.\n\n` +
+        `*Service:* One-Off Regular Clean\n` +
+        `*Home Size:* ${homeText}\n` +
+        `*Preferred Date:* ${preferredDate}\n` +
+        `*Time Window:* ${schedule}\n` +
+        `*Supplies:* ${suppliesLabel}\n\n` +
+        `*Name:* ${fullName}\n` +
+        `*Phone:* ${sanitizedPhone}\n` +
+        `*Area:* ${area}\n` +
+        `*Address:* ${location}\n` +
+        `*Notes:* ${preferences}\n\n` +
+        `*Total:* ${nairaFmt(waPrice.total)} (paid in full upon confirmation)\n\n` +
+        `Please confirm availability so I can book my slot.`;
+    } else {
+      // Template A: Monthly Plan (Once a Week or Twice a Week)
+      const fullTotal = waPrice ? waPrice.total : 0;
+      const halfTotal = Math.round(fullTotal / 2);
+      const afterVisit = waPrice && waPrice.visits === 4 ? 2 : 4;
+      const planLabel = waPrice && waPrice.freq === 'WEEKLY'
+        ? 'Once a Week (4 visits/mo)'
+        : 'Twice a Week (8 visits/mo)';
+
+      waMessage =
+        `Hi Cleanse! I'd like to start a monthly cleaning plan.\n\n` +
+        `*Plan:* ${planLabel}\n` +
+        `*Home Size:* ${homeText}\n` +
+        `*Preferred Days:* ${preferredDays || 'Flexible'}\n` +
+        `*Time Window:* ${schedule}\n` +
+        `*Start Date:* ${preferredDate}\n` +
+        `*Supplies:* ${suppliesLabel}\n\n` +
+        `*Name:* ${fullName}\n` +
+        `*Phone:* ${sanitizedPhone}\n` +
+        `*Area:* ${area}\n` +
+        `*Address:* ${location}\n` +
+        `*Notes:* ${preferences}\n\n` +
+        `*Month 1 Trust Split:* ${nairaFmt(halfTotal)} upfront to start (${nairaFmt(halfTotal)} balance after visit ${afterVisit}) | Full rate: ${nairaFmt(fullTotal)}/mo\n\n` +
+        `Please confirm availability so I can lock in my start date.`;
+    }
 
     const whatsappUrl = _getWaUrl(waMessage);
 
