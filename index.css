@@ -191,11 +191,11 @@
     line-height: 1.04;
     letter-spacing: -0.025em;
     color: var(--white);
-    font-weight: 700;
+    font-weight: 500;
   }
   .hero h1 em {
     font-style: italic;
-    font-weight: 700;
+    font-weight: 500;
     color: var(--neon-green);
   }
   /* Brand swoosh under key headline phrases (drawn by brand-swoosh.js).
@@ -3241,6 +3241,7 @@
   }
   .trust-list {
     list-style: none;
+    counter-reset: trust-step;
     padding: 0;
     margin: 0;
     display: flex;
@@ -3249,22 +3250,32 @@
     max-width: 580px;
   }
   .trust-list li {
-    font-size: 15.5px;
-    line-height: 1.55;
-    color: var(--mid-gray);
-    padding-left: 24px;
-    position: relative;
+    counter-increment: trust-step;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-size: 16.5px;
+    line-height: 1.4;
+    color: var(--deep-purple);
   }
   .trust-list li::before {
-    content: "✓";
-    position: absolute;
-    left: 0;
-    top: 0;
+    content: counter(trust-step);
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    border: 1.5px solid var(--primary-purple);
     color: var(--primary-purple);
+    font-family: var(--font-header);
+    font-size: 13px;
     font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
   .trust-list li strong {
     color: var(--deep-purple);
+    font-weight: 600;
   }
   .trust-split-banner {
     max-width: 780px;
