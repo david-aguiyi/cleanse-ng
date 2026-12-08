@@ -247,7 +247,7 @@
     padding: 16px 32px;
     font-family: var(--font-header);
     font-size: 15px;
-    font-weight: 700;
+    font-weight: 600;
     text-decoration: none;
     border: none;
     cursor: pointer;
@@ -761,7 +761,7 @@
     font-size: clamp(36px, 4.5vw, 60px);
     line-height: 1.05;
     letter-spacing: -0.025em;
-    font-weight: 700;
+    font-weight: 500;
     color: var(--deep-purple);
   }
   .pricing-header .stacked-heading span {
@@ -771,7 +771,7 @@
   .pricing-header .stacked-heading em {
     font-style: italic;
     color: var(--primary-purple);
-    font-weight: 700;
+    font-weight: 500;
   }
   .pricing-header .pricing-sub {
     margin-top: 20px;
@@ -898,7 +898,7 @@
     left: 50%;
     transform: translate(-50%, -50%);
     font-size: 10px;
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: 0.05em;
     text-transform: uppercase;
     background: var(--neon-green);
@@ -996,7 +996,7 @@
     font-family: var(--font-header);
     font-size: 34px;
     color: var(--deep-purple);
-    font-weight: 700;
+    font-weight: 500;
     line-height: 1.1;
     transition: all var(--dur-hover) var(--ease-out);
   }
@@ -1613,7 +1613,7 @@
   .trust-heading {
     font-family: var(--font-header);
     font-size: clamp(32px, 3.5vw, 52px);
-    font-weight: 700;
+    font-weight: 500;
     color: var(--deep-purple);
     line-height: 1.1;
     letter-spacing: -0.02em;
@@ -1705,7 +1705,7 @@
     font-family: var(--font-header);
     font-size: clamp(28px, 3vw, 44px);
     letter-spacing: -0.02em;
-    font-weight: 700;
+    font-weight: 500;
     margin-bottom: 48px;
     line-height: 1.1;
     color: var(--deep-purple);
@@ -1977,7 +1977,7 @@
   }
   .booking-modal-left h2 {
     font-family: var(--font-header);
-    font-weight: 700;
+    font-weight: 500;
     color: var(--deep-purple);
     font-size: 24px;
     line-height: 1.1;
@@ -3142,7 +3142,7 @@
   .final-cta h2 {
     font-family: var(--font-header);
     font-size: clamp(32px, 4vw, 52px);
-    font-weight: 700;
+    font-weight: 500;
     line-height: 1.2;
     letter-spacing: -0.02em;
   }
@@ -3158,7 +3158,7 @@
   .final-cta p.final-cta-signoff {
     font-family: var(--font-header);
     font-size: 20px;
-    font-weight: 700;
+    font-weight: 500;
     font-style: italic;
     color: var(--neon-green);
     letter-spacing: -0.01em;
@@ -3226,7 +3226,7 @@
   .hero-eyebrow {
     font-family: var(--font-header);
     font-size: clamp(9.5px, 2.7vw, 12px);
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: clamp(0.08em, 0.25vw, 0.14em);
     text-transform: uppercase;
     color: var(--neon-green);
@@ -3268,14 +3268,14 @@
     color: var(--primary-purple);
     font-family: var(--font-header);
     font-size: 13px;
-    font-weight: 700;
+    font-weight: 600;
     display: inline-flex;
     align-items: center;
     justify-content: center;
   }
   .trust-list li strong {
     color: var(--deep-purple);
-    font-weight: 600;
+    font-weight: 500;
   }
   .trust-split-banner {
     max-width: 780px;
@@ -3305,7 +3305,7 @@
   }
   .pc-start-half {
     font-size: 13.5px;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--primary-purple);
     margin: 6px 0 2px;
   }
@@ -3369,7 +3369,7 @@
   }
   .single-visit-strip-eyebrow {
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.08em;
     color: var(--primary-purple);
@@ -3387,7 +3387,7 @@
     padding: 12px 22px;
     font-family: var(--font-header);
     font-size: 14px;
-    font-weight: 700;
+    font-weight: 600;
     background: var(--deep-purple);
     color: var(--white);
     text-decoration: none;
@@ -3412,6 +3412,7 @@
   .reset-cleans-inner h2 {
     font-family: var(--font-header);
     font-size: clamp(28px, 3.2vw, 42px);
+    font-weight: 500;
     color: var(--deep-purple);
     margin: 0 0 10px;
   }
@@ -3450,7 +3451,7 @@
   .reset-quote-link {
     display: inline-block;
     font-family: var(--font-header);
-    font-weight: 700;
+    font-weight: 600;
     font-size: 13.5px;
     color: var(--primary-purple);
     text-decoration: none;
