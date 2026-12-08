@@ -844,7 +844,7 @@ function updateWizardUI() {
     if (wizardTitle) wizardTitle.textContent = 'Pick your plan';
     wizardBackBtn.style.visibility = 'visible';
     wizardNextBtn.style.display = 'block';
-    wizardNextBtn.innerHTML = 'Next: Pick Your Days &rarr;';
+    wizardNextBtn.innerHTML = 'Next &rarr;';
     bookingSubmitBtn.style.display = 'none';
     if (submitMicro) submitMicro.style.display = 'none';
   } else if (_currentWizardStep === 3) {
@@ -856,7 +856,7 @@ function updateWizardUI() {
     syncPreferredDaysUI();
     wizardBackBtn.style.visibility = 'visible';
     wizardNextBtn.style.display = 'block';
-    wizardNextBtn.innerHTML = 'Next: Your Details &rarr;';
+    wizardNextBtn.innerHTML = 'Next &rarr;';
     bookingSubmitBtn.style.display = 'none';
     if (submitMicro) submitMicro.style.display = 'none';
   } else if (_currentWizardStep === 4) {
