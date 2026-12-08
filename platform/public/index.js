@@ -95,13 +95,19 @@ function _applyWaLinks() {
     el.href = _getWaUrl(msg);
     el.target = '_blank';
     el.rel = 'noopener noreferrer';
-    if (!el._waTrackBound && !el.classList.contains('nav-cta')) {
+    if (!el._waTrackBound) {
       el._waTrackBound = true;
       el.addEventListener('click', function () {
+        var label = (el.textContent || '').replace(/\s+/g, ' ').trim();
         _trackEvent('whatsapp_lead', {
-          button_text: (el.textContent || '').replace(/\s+/g, ' ').trim(),
+          button_text: label,
           link_url: el.href,
         });
+        if (el.classList.contains('pc-btn') || el.classList.contains('nav-cta') || label === 'Start a Plan') {
+          _trackEvent('booking_intent', {
+            plan_name: el.getAttribute('data-wa-msg') || label,
+          });
+        }
       });
     }
   });
@@ -269,6 +275,19 @@ function updatePricing(bedrooms, animateIndicator) {
     }
     const badge = card.querySelector('.badge-most-booked');
     if (badge) badge.style.display = freq === bestFreq ? '' : 'none';
+    const cta = card.querySelector('.pc-btn');
+    if (cta) {
+      let waMsg = `Hi Cleanse.ng, I need regular cleaning (twice a week) for a ${selectedPricingBedrooms} bedroom.`;
+      if (freq === 'WEEKLY') {
+        waMsg = `Hi Cleanse.ng, I need regular cleaning (once a week) for a ${selectedPricingBedrooms} bedroom.`;
+      } else if (freq === 'ONE_TIME') {
+        waMsg = `Hi Cleanse.ng, I need a one-off regular cleaning for a ${selectedPricingBedrooms} bedroom.`;
+      }
+      cta.setAttribute('data-wa-msg', waMsg);
+      cta.href = _getWaUrl(waMsg);
+      cta.target = '_blank';
+      cta.rel = 'noopener noreferrer';
+    }
   });
 
   if (pricingSizeToggle) {
@@ -328,6 +347,7 @@ if (pricingSizeToggle) {
     });
   });
   positionSizeIndicator(false);
+  updatePricing(selectedPricingBedrooms, false);
   // Button widths shift with breakpoints and web-font loading; keep the pill fitted.
   if (window.ResizeObserver) {
     new ResizeObserver(function () { positionSizeIndicator(false); }).observe(pricingSizeToggle);
@@ -339,18 +359,7 @@ if (pricingSizeToggle) {
   }
 }
 
-// "Book" on a plan card: carry the selected home size AND that card's plan into
-// the modal, so we never re-ask for either.
-document.querySelectorAll('.pricing-card[data-freq] .pc-btn').forEach(function (btn) {
-  btn.addEventListener('click', function (e) {
-    e.preventDefault();
-    const freq = btn.closest('.pricing-card').getAttribute('data-freq');
-    // Suffix carries a marker normalizeFreq() understands, so the modal resolves
-    // the exact frequency (Once a week -> WEEKLY, Twice a week -> MONTHLY).
-    const suffix = freq === 'WEEKLY' ? ' (4 visits/mo)' : freq === 'MONTHLY' ? ' (8 visits/mo)' : '';
-    openBookingModal(selectedPricingBedrooms + ' Bedroom · ' + FREQ_META[freq].title + suffix);
-  });
-});
+// Multi-step modal temporarily disconnected from pricing buttons — they route directly to WhatsApp via _applyWaLinks / updatePricing.
 
 // Booking Modal Logic
 const modal = document.getElementById('booking-modal');
@@ -1972,9 +1981,9 @@ if (policyModal) {
   });
 }
 
-// Nav "Book" buttons and [data-open-booking] CTAs open the modal with no plan
-// selected, allowing choice. (Pricing-card buttons are wired next to updatePricing.)
-document.querySelectorAll('a[data-wa-link].nav-cta, [data-open-booking]').forEach(btn => {
+// Multi-step modal triggers temporarily disconnected in favor of direct WhatsApp booking links.
+// Only elements keeping [data-open-booking] (if any are added back) will open the modal.
+document.querySelectorAll('[data-open-booking]').forEach(btn => {
   btn.addEventListener('click', (e) => {
     e.preventDefault();
     openBookingModal("");
