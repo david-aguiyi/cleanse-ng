@@ -81,6 +81,13 @@ function _checkRateLimit() {
 
 var _modalOpenTime = 0;
 
+function _trackEvent(eventName, params) {
+  try {
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push(Object.assign({ event: eventName }, params || {}));
+  } catch (e) {}
+}
+
 function _applyWaLinks() {
   document.querySelectorAll('[data-wa-link]').forEach(function (el) {
     var defaultMsg = 'Hi Cleanse.ng, I am interested in your services.';
@@ -88,6 +95,15 @@ function _applyWaLinks() {
     el.href = _getWaUrl(msg);
     el.target = '_blank';
     el.rel = 'noopener noreferrer';
+    if (!el._waTrackBound && !el.classList.contains('nav-cta')) {
+      el._waTrackBound = true;
+      el.addEventListener('click', function () {
+        _trackEvent('whatsapp_lead', {
+          button_text: (el.textContent || '').replace(/\s+/g, ' ').trim(),
+          link_url: el.href,
+        });
+      });
+    }
   });
   if (_activeWaDisplay) {
     document.querySelectorAll('#wa-display-num, [data-wa-display]').forEach(function (el) {
@@ -1356,6 +1372,9 @@ function openBookingModal(planName) {
   _modalOpenTime = Date.now();
   isPromoFlow = false; // Reset to false for standard bookings
   syncPlatformAvailability(false);
+  _trackEvent('booking_intent', {
+    plan_name: planName || 'unselected',
+  });
 
   // Clear validation messages
   ['step1-validation-msg', 'step2-validation-msg', 'step3-validation-msg', 'step4-validation-msg', 'coupon-validation-msg', 'calendar-booking-message'].forEach(id => {
@@ -1944,6 +1963,15 @@ if (bookingForm) {
       `• *Notes:* ${preferences}`;
 
     const whatsappUrl = _getWaUrl(waMessage);
+
+    _trackEvent('booking_submitted', {
+      plan_name: selectedPlan,
+      home_type: homeText,
+      frequency: waPrice ? waPrice.freq : 'CUSTOM',
+      value: waPrice ? waPrice.total : 0,
+      currency: 'NGN',
+      area: area,
+    });
 
     // Set the WhatsApp link on the thank you page
     document.getElementById('success-whatsapp-btn').href = whatsappUrl;
