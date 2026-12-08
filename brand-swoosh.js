@@ -274,8 +274,16 @@
       fitWord(host, svg, probe);
       watchWidth(host, function () { fitWord(host, svg, probe); });
       host._swoosh = svg;
-      if (wordIO) wordIO.observe(host);
-      else svg.classList.add("is-drawn");
+      if (host.closest && host.closest(".hero")) {
+        var delayAttr = host.getAttribute("data-swoosh-delay");
+        var customDelay = delayAttr !== null ? parseInt(delayAttr, 10) : 0;
+        if (reduceMotion) svg.classList.add("is-drawn");
+        else requestDraw(svg, null, isNaN(customDelay) ? 0 : customDelay);
+      } else if (wordIO) {
+        wordIO.observe(host);
+      } else {
+        svg.classList.add("is-drawn");
+      }
     });
 
     // Staggered reveals: items fade up one by one (queued), then stay.
