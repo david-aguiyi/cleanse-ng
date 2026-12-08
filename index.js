@@ -376,12 +376,12 @@ const frequencyCardsContainer = document.getElementById('frequency-cards-contain
 // For WEEKLY/MONTHLY, `total` is the whole month (charged upfront).
 const CLEANSE_PRICING = {
   1: {
-    ONE_TIME: { visits: 1, total: 5000 },
+    ONE_TIME: { visits: 1, total: 9000 },
     WEEKLY:   { visits: 4, total: 20000 },
     MONTHLY:  { visits: 8, total: 30000 },
   },
   2: {
-    ONE_TIME: { visits: 1, total: 10000 },
+    ONE_TIME: { visits: 1, total: 12000 },
     WEEKLY:   { visits: 4, total: 30000 },
     MONTHLY:  { visits: 8, total: 40000 },
   },

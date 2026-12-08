@@ -33,12 +33,12 @@ const N = (naira: number) => naira * 100;
 // bedrooms (1-5) -> frequency -> price (kobo)
 const MATRIX: Record<number, Record<PlanFrequency, PlanPrice>> = {
   1: {
-    ONE_TIME: { visits: 1, totalKobo: N(5000) },
+    ONE_TIME: { visits: 1, totalKobo: N(9000) },
     WEEKLY: { visits: 4, totalKobo: N(20000) },
     MONTHLY: { visits: 8, totalKobo: N(30000) },
   },
   2: {
-    ONE_TIME: { visits: 1, totalKobo: N(10000) },
+    ONE_TIME: { visits: 1, totalKobo: N(12000) },
     WEEKLY: { visits: 4, totalKobo: N(30000) },
     MONTHLY: { visits: 8, totalKobo: N(40000) },
   },
