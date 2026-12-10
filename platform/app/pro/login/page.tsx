@@ -2,6 +2,7 @@
 
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import posthog from "posthog-js";
 import { createBrowserSupabase } from "@/auth/supabase-browser";
 import PasswordInput from "../../PasswordInput";
 
@@ -22,11 +23,15 @@ function LoginForm() {
     setLoading(true);
     try {
       const supabase = createBrowserSupabase();
-      const { error: authErr } = await supabase.auth.signInWithPassword({ email, password });
+      const { data, error: authErr } = await supabase.auth.signInWithPassword({ email, password });
       if (authErr) {
         setError(authErr.message);
         setLoading(false);
         return;
+      }
+      if (data.user?.id) {
+        posthog.identify(data.user.id, { email: data.user.email ?? email, role: "cleaner" });
+        posthog.capture("user_logged_in", { portal: "pro" });
       }
       router.replace(next);
       router.refresh();

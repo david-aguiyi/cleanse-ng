@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Lexend, Nunito } from "next/font/google";
 import "./globals.css";
+import PostHogInit from "@/providers/posthog/posthog-init";
 
 const lexend = Lexend({
   subsets: ["latin"],
@@ -40,7 +41,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           }}
         />
       </head>
-      <body>{children}</body>
+      <body>
+        <PostHogInit />
+        {children}
+      </body>
     </html>
   );
 }

@@ -4,6 +4,7 @@ import { acceptOffer } from "@/domain/assignment/assignment-service";
 import { ok, fail, handleError } from "@/http/response";
 import { rateLimitByIp } from "@/http/rate-limit";
 import { newRequestId, logger } from "@/observability/logger";
+import { captureServerEvent } from "@/lib/posthog-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,6 +19,11 @@ export async function POST(req: NextRequest, ctx: { params: { id: string } }) {
     const cleaner = await requireCleaner();
     const result = await acceptOffer(ctx.params.id, cleaner.cleanerId);
     logger.info("offer.accept", { requestId, offerId: ctx.params.id, result: result.result });
+    await captureServerEvent({
+      distinctId: cleaner.authUserId,
+      event: "job_offer_accepted",
+      properties: { offer_id: ctx.params.id, result: result.result },
+    });
 
     if (result.result === "WON") {
       return ok(
