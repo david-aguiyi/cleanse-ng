@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import posthog from "posthog-js";
 import { SERVICES, ZONES, BEDROOMS, EXTRAS, WHATSAPP_HELP } from "./catalog";
 
 interface QuoteLineItem {
@@ -112,6 +113,13 @@ export default function BookPage() {
         const json = await res.json();
         if (!json.ok) throw new Error(json.error?.message ?? "Could not calculate price.");
         setQuote(json.data);
+        posthog.capture("booking_quote_viewed", {
+          service_code: serviceCode,
+          zone_code: zone,
+          property_bedrooms: bedrooms,
+          requested_cleaner_count: cleaners,
+          total_kobo: json.data.total_kobo,
+        });
       } catch (e) {
         setError(e instanceof Error ? e.message : "Could not calculate price.");
         setLoading(false);
