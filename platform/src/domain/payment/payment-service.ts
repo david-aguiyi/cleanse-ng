@@ -17,6 +17,8 @@ import {
   verifyTransaction,
 } from "@/providers/paystack/paystack-client";
 import { logger } from "@/observability/logger";
+import { captureServerEvent } from "@/lib/posthog-server";
+import { postHogLog } from "@/lib/posthog-logs";
 
 export interface InitResult {
   authorizationUrl: string;
@@ -188,6 +190,19 @@ export async function finalizePaystackPayment(providerReference: string): Promis
   // Only emit booking.confirmed once — when this call performed the transition.
   if (confirmed) {
     await emitBookingConfirmed(booking.id, booking.public_reference);
+    await postHogLog("info", "Booking payment confirmed", {
+      booking_reference: booking.public_reference,
+      currency: verify.currency,
+    });
+    await captureServerEvent({
+      event: "booking_payment_confirmed",
+      properties: {
+        booking_reference: booking.public_reference,
+        paid_amount_kobo: verify.amountKobo,
+        currency: verify.currency,
+        payment_channel: verify.channel,
+      },
+    });
   }
 
   return {

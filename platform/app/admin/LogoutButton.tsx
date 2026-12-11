@@ -1,12 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import posthog from "posthog-js";
 import { createBrowserSupabase } from "@/auth/supabase-browser";
 
 export default function LogoutButton({ redirectTo = "/admin/login" }: { redirectTo?: string }) {
   const router = useRouter();
   async function logout() {
     await createBrowserSupabase().auth.signOut();
+    posthog.reset();
     router.replace(redirectTo);
     router.refresh();
   }

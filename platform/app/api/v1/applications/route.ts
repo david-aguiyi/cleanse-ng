@@ -4,6 +4,7 @@ import { submitApplication } from "@/domain/applicant/applicant-service";
 import { ok, handleError } from "@/http/response";
 import { rateLimitByIp, getClientIp } from "@/http/rate-limit";
 import { newRequestId, logger } from "@/observability/logger";
+import { captureServerEvent } from "@/lib/posthog-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,6 +17,10 @@ export async function POST(req: NextRequest) {
     const input = cleanerApplicationSchema.parse(await req.json());
     const { id } = await submitApplication(input, getClientIp(req));
     logger.info("application.submitted", { requestId, applicationId: id });
+    await captureServerEvent({
+      event: "cleaner_application_submitted",
+      properties: { application_id: id },
+    });
     return ok({ received: true }, requestId, 201);
   } catch (err) {
     return handleError(err, requestId);
