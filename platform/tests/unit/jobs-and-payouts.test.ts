@@ -404,4 +404,15 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
       workers_paid_count: 1,
     });
   });
+
+  it("qualifies cleaner_visit_earnings.payout_id inside settle_cleaner_payout (0016)", () => {
+    const sqlPath = path.resolve(
+      __dirname,
+      "../../supabase/migrations/0016_fix_settle_payout_ambiguity.sql"
+    );
+    const sql = fs.readFileSync(sqlPath, "utf8");
+    expect(sql).toMatch(/create or replace function settle_cleaner_payout/i);
+    expect(sql).toContain("cve.payout_id is null");
+    expect(sql).not.toMatch(/\band\s+payout_id\s+is\s+null/i);
+  });
 });

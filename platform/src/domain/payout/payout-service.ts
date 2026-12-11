@@ -8,6 +8,7 @@ import { serviceClient } from "@/db/service-client";
 import { AppError } from "@/http/errors";
 import { payoutConfig } from "@/config";
 import type { AdminContext } from "@/auth/admin";
+import { logger } from "@/observability/logger";
 import { lagosTodayIso } from "@/domain/invoice/schedule";
 import { isMissingJobSchemaError } from "@/domain/job/invoice-job-service";
 import { splitCleanerPool } from "@/domain/job/pricing";
@@ -368,6 +369,196 @@ export async function listOperatorPayoutsOverview(): Promise<{
   };
 }
 
+function isAmbiguousColumnError(error: { code?: string | null; message?: string | null }): boolean {
+  return error.code === "42702" || /ambiguous/i.test(error.message ?? "");
+}
+
+function toSettleResult(
+  p: {
+    id: string;
+    total_amount_naira: number | string;
+    earning_count: number | string;
+    bank_name: string;
+    account_number: string;
+    account_name: string;
+    period_key: string;
+    cutoff_date: string;
+    settled_at: string;
+  },
+  alreadySettled: boolean
+) {
+  return {
+    payout_id: p.id,
+    total_amount_naira: Number(p.total_amount_naira || 0),
+    earning_count: Number(p.earning_count || 0),
+    bank_name: p.bank_name,
+    account_number: p.account_number,
+    account_name: p.account_name,
+    period_key: p.period_key,
+    cutoff_date: p.cutoff_date,
+    settled_at: p.settled_at,
+    already_settled: alreadySettled,
+  };
+}
+
+/**
+ * Fallback used only while the unpatched 0015 `settle_cleaner_payout` SQL RPC
+ * fails with 42702 (ambiguous `payout_id` OUT column) before migration 0016 is
+ * executed in Supabase. Uses idempotency_key uniqueness + `.is("payout_id", null)`
+ * conditional update so rows cannot be double-paid.
+ */
+async function settleCleanerPayoutFallback(
+  db: ReturnType<typeof serviceClient>,
+  cleanerId: string,
+  admin: AdminContext,
+  input: SettlePayoutInput
+) {
+  const { data: existingPayout } = await db
+    .from("cleaner_payouts")
+    .select(
+      "id, total_amount_naira, earning_count, bank_name, account_number, account_name, period_key, cutoff_date, settled_at"
+    )
+    .eq("idempotency_key", input.idempotency_key)
+    .maybeSingle();
+
+  if (existingPayout) {
+    return toSettleResult(existingPayout, true);
+  }
+
+  const [{ data: cleaner, error: cleanerErr }, { data: bank, error: bankErr }] = await Promise.all([
+    db.from("cleaners").select("id").eq("id", cleanerId).maybeSingle(),
+    db
+      .from("cleaner_bank_accounts")
+      .select("bank_name, account_number, account_name")
+      .eq("cleaner_id", cleanerId)
+      .maybeSingle(),
+  ]);
+
+  if (cleanerErr) throw new AppError("INTERNAL_ERROR", "Could not confirm payout.");
+  if (!cleaner) throw new AppError("CLEANER_NOT_FOUND", "Cleanse Pro not found.");
+  if (bankErr) throw new AppError("INTERNAL_ERROR", "Could not confirm payout.");
+  if (!bank) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "This Cleanse Pro has not saved their bank account details in /pro yet."
+    );
+  }
+
+  const { data: unpaidRows, error: unpaidErr } = await db
+    .from("cleaner_visit_earnings")
+    .select("id, amount_naira")
+    .eq("cleaner_id", cleanerId)
+    .is("payout_id", null)
+    .lte("earned_on", input.cutoff_date);
+
+  if (unpaidErr) {
+    logger.error("settle_cleaner_payout fallback failed loading unpaid earnings", {
+      code: unpaidErr.code,
+      message: unpaidErr.message,
+      cleanerId,
+    });
+    throw new AppError("INTERNAL_ERROR", "Could not confirm payout.");
+  }
+
+  const candidateIds = (unpaidRows ?? []).map((r: { id: string }) => r.id);
+  const candidateTotal = (unpaidRows ?? []).reduce(
+    (sum: number, r: { amount_naira: number | string }) => sum + Number(r.amount_naira || 0),
+    0
+  );
+
+  if (candidateIds.length === 0 || candidateTotal <= 0) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "No unpaid served cleans up to that cut-off date. Already settled!"
+    );
+  }
+
+  const trimmedNote = input.reference_note?.trim() || null;
+  const { data: insertedPayout, error: insertErr } = await db
+    .from("cleaner_payouts")
+    .insert({
+      cleaner_id: cleanerId,
+      period_key: input.period_key,
+      cutoff_date: input.cutoff_date,
+      total_amount_naira: candidateTotal,
+      earning_count: candidateIds.length,
+      bank_name: bank.bank_name,
+      account_number: bank.account_number,
+      account_name: bank.account_name,
+      reference_note: trimmedNote,
+      idempotency_key: input.idempotency_key,
+      settled_by_admin_id: admin.adminId,
+    })
+    .select(
+      "id, total_amount_naira, earning_count, bank_name, account_number, account_name, period_key, cutoff_date, settled_at"
+    )
+    .single();
+
+  if (insertErr) {
+    if (insertErr.code === "23505") {
+      const { data: retryExisting } = await db
+        .from("cleaner_payouts")
+        .select(
+          "id, total_amount_naira, earning_count, bank_name, account_number, account_name, period_key, cutoff_date, settled_at"
+        )
+        .eq("idempotency_key", input.idempotency_key)
+        .maybeSingle();
+      if (retryExisting) return toSettleResult(retryExisting, true);
+    }
+    logger.error("settle_cleaner_payout fallback failed inserting receipt", {
+      code: insertErr.code,
+      message: insertErr.message,
+      cleanerId,
+    });
+    throw new AppError("INTERNAL_ERROR", "Could not confirm payout.");
+  }
+
+  const nowIso = new Date().toISOString();
+  const { data: lockedRows, error: lockErr } = await db
+    .from("cleaner_visit_earnings")
+    .update({ payout_id: insertedPayout.id, updated_at: nowIso })
+    .in("id", candidateIds)
+    .is("payout_id", null)
+    .select("id, amount_naira");
+
+  if (lockErr) {
+    await db.from("cleaner_payouts").delete().eq("id", insertedPayout.id);
+    logger.error("settle_cleaner_payout fallback failed locking earnings", {
+      code: lockErr.code,
+      message: lockErr.message,
+      cleanerId,
+    });
+    throw new AppError("INTERNAL_ERROR", "Could not confirm payout.");
+  }
+
+  const settled = lockedRows ?? [];
+  if (settled.length === 0) {
+    await db.from("cleaner_payouts").delete().eq("id", insertedPayout.id);
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "No unpaid served cleans up to that cut-off date. Already settled!"
+    );
+  }
+
+  if (settled.length !== candidateIds.length) {
+    const actualTotal = settled.reduce(
+      (sum: number, r: { amount_naira: number | string }) => sum + Number(r.amount_naira || 0),
+      0
+    );
+    const { data: adjusted } = await db
+      .from("cleaner_payouts")
+      .update({ total_amount_naira: actualTotal, earning_count: settled.length })
+      .eq("id", insertedPayout.id)
+      .select(
+        "id, total_amount_naira, earning_count, bank_name, account_number, account_name, period_key, cutoff_date, settled_at"
+      )
+      .single();
+    if (adjusted) return toSettleResult(adjusted, false);
+  }
+
+  return toSettleResult(insertedPayout, false);
+}
+
 /**
  * Atomically marks a Cleanse Pro's unpaid served visits through `cutoff_date` as PAID,
  * locking them onto an immutable `cleaner_payouts` receipt so they can never be paid twice.
@@ -389,6 +580,8 @@ export async function settleCleanerPayout(
     p_reference_note: input.reference_note ?? null,
   });
 
+  let row = Array.isArray(data) ? data[0] : data;
+
   if (error) {
     const msg = error.message ?? "";
     if (/NOTHING_TO_PAY/i.test(msg)) {
@@ -409,10 +602,22 @@ export async function settleCleanerPayout(
     if (isMissingJobSchemaError(error)) {
       throw new AppError("INTERNAL_ERROR", "Run migration 0015_jobs_and_payouts.sql first.");
     }
-    throw new AppError("INTERNAL_ERROR", "Could not confirm payout.");
+    if (isAmbiguousColumnError(error)) {
+      logger.warn("settle_cleaner_payout RPC hit 42702 ambiguity; using fallback until 0016 runs", {
+        cleanerId,
+      });
+      row = await settleCleanerPayoutFallback(db, cleanerId, admin, input);
+    } else {
+      logger.error("settle_cleaner_payout RPC failed", {
+        code: error.code,
+        message: error.message,
+        details: error.details,
+        cleanerId,
+      });
+      throw new AppError("INTERNAL_ERROR", "Could not confirm payout.");
+    }
   }
 
-  const row = Array.isArray(data) ? data[0] : data;
   if (!row) throw new AppError("INTERNAL_ERROR", "Payout confirmation returned empty result.");
 
   if (!row.already_settled) {
