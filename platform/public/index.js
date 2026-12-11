@@ -347,7 +347,6 @@ if (pricingSizeToggle) {
     });
   });
   positionSizeIndicator(false);
-  updatePricing(selectedPricingBedrooms, false);
   // Button widths shift with breakpoints and web-font loading; keep the pill fitted.
   if (window.ResizeObserver) {
     new ResizeObserver(function () { positionSizeIndicator(false); }).observe(pricingSizeToggle);
