@@ -20,6 +20,7 @@ import {
   syncJobFromInvoice,
 } from "@/domain/job/invoice-job-service";
 import { isJobActiveForCalendar } from "@/domain/job/pricing";
+import { nextSequentialInvoiceNumber } from "./numbering";
 
 type InvoiceData = InvoiceSaveInput["data"];
 
@@ -82,24 +83,54 @@ export async function createInvoice(data: InvoiceData, admin: AdminContext, cust
     }
   }
 
-  const insertPayload: Record<string, unknown> = {
+  const basePayload: Record<string, unknown> = {
     ...summary,
     created_by: admin.adminId,
     updated_by: admin.adminId,
   };
-  if (customNum && customNum.trim()) {
-    insertPayload.invoice_number = customNum.trim().toUpperCase();
-  }
-  const { data: row, error } = await serviceClient()
-    .from("invoices")
-    .insert(insertPayload)
-    .select("id, invoice_number")
-    .single();
-  if (error) {
-    if (error.code === "23505") {
-      throw new AppError("VALIDATION_ERROR", `Invoice number "${customNum}" already exists.`, 400);
+  const explicitNum = customNum && customNum.trim() ? customNum.trim().toUpperCase() : null;
+
+  let row: { id: string; invoice_number: string } | null = null;
+  if (explicitNum) {
+    const { data: inserted, error } = await serviceClient()
+      .from("invoices")
+      .insert({ ...basePayload, invoice_number: explicitNum })
+      .select("id, invoice_number")
+      .single();
+    if (error) {
+      if (error.code === "23505") {
+        throw new AppError("VALIDATION_ERROR", `Invoice number "${customNum}" already exists.`, 400);
+      }
+      throw new AppError("INTERNAL_ERROR", "Could not save the invoice.");
     }
-    throw new AppError("INTERNAL_ERROR", "Could not save the invoice.");
+    row = inserted as { id: string; invoice_number: string } | null;
+  } else {
+    // Compute max(existing CLN-N) + 1 sequentially so failed inserts or
+    // deleted trailing drafts never cause Postgres sequence jumps.
+    const db = serviceClient();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const { data: existingNums, error: listErr } = await db
+        .from("invoices")
+        .select("invoice_number")
+        .limit(5000);
+      if (listErr) throw new AppError("INTERNAL_ERROR", "Could not save the invoice.");
+
+      const candidate = nextSequentialInvoiceNumber(
+        (existingNums ?? []).map((r: { invoice_number: string }) => r.invoice_number)
+      );
+      const { data: inserted, error } = await db
+        .from("invoices")
+        .insert({ ...basePayload, invoice_number: candidate })
+        .select("id, invoice_number")
+        .single();
+
+      if (!error) {
+        row = inserted as { id: string; invoice_number: string } | null;
+        break;
+      }
+      if (error.code === "23505") continue; // another concurrent admin took candidate; retry
+      throw new AppError("INTERNAL_ERROR", "Could not save the invoice.");
+    }
   }
   if (!row) throw new AppError("INTERNAL_ERROR", "Could not save the invoice.");
   const synced = await syncJobFromInvoice(
@@ -107,7 +138,7 @@ export async function createInvoice(data: InvoiceData, admin: AdminContext, cust
     summary.data as Record<string, unknown>,
     admin
   );
-  return { ...(row as { id: string; invoice_number: string }), job_id: synced.jobId ?? null };
+  return { ...row, job_id: synced.jobId ?? null };
 }
 
 export async function updateInvoice(id: string, data: InvoiceData, admin: AdminContext, customNum?: string) {

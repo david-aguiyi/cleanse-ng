@@ -6,6 +6,7 @@ import {
   toLagosDateAndSlot,
   summariseInvoiceSchedule,
 } from "../../src/domain/invoice/schedule";
+import { nextSequentialInvoiceNumber, parseInvoiceNumber, formatInvoiceNumber } from "../../src/domain/invoice/numbering";
 import { invoiceSaveSchema } from "../../src/validation/schemas";
 
 describe("Invoice & Calendar Schedule Helpers", () => {
@@ -169,6 +170,17 @@ describe("Invoice & Calendar Schedule Helpers", () => {
     });
     expect(parsed.data.reserveCalendar).toBe(true);
     expect(parsed.data.scheduledVisits).toHaveLength(1);
+  });
+
+  it("assigns sequential CLN-XXX numbers without gaps", () => {
+    expect(parseInvoiceNumber("CLN-009")).toBe(9);
+    expect(parseInvoiceNumber("CLN-260916-A82K")).toBeNull();
+    expect(formatInvoiceNumber(7)).toBe("CLN-007");
+    expect(formatInvoiceNumber(1000)).toBe("CLN-1000");
+
+    expect(nextSequentialInvoiceNumber([])).toBe("CLN-002");
+    expect(nextSequentialInvoiceNumber(["CLN-003", "CLN-004", "CLN-005", "CLN-006"])).toBe("CLN-007");
+    expect(nextSequentialInvoiceNumber(["CLN-003", "CLN-009", "CLN-1000"])).toBe("CLN-1001");
   });
 });
 
