@@ -146,7 +146,7 @@ export default function ManageInvoiceJob({
     if (nextStatus === "ENDED") {
       if (
         !window.confirm(
-          "Mark this routine cleaning plan as Completed?\n\nAny remaining future unserved visits will be closed and freed from the calendar, while all Served history & unpaid cleaner earnings remain intact."
+          "Mark this routine cleaning plan as Completed?\n\nDue or past visits (up to today) will be marked Served and credited to the assigned Cleanse Pro(s) in the Payouts Desk, while any future visits after today will be closed and freed from the calendar."
         )
       ) {
         return;
@@ -228,8 +228,9 @@ export default function ManageInvoiceJob({
           <h3>Routine Cleaning Plan Status</h3>
           <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>
             Only <strong>Active</strong> jobs reserve calendar slots and show on Cleanse Pro schedules.{" "}
-            <strong>Paused</strong>, <strong>Completed</strong>, and <strong>Terminated</strong> free future
-            calendar slots while keeping all past <strong>Served</strong> visits &amp; earnings intact.
+            <strong>Paused</strong> and <strong>Terminated</strong> free unserved slots; marking{" "}
+            <strong>Completed</strong> counts due/past visits (up to today) as <strong>Served</strong> and
+            credits assigned Cleanse Pros while closing future dates.
           </p>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
             {JOB_STATUSES.map((st) => {

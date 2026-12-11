@@ -145,7 +145,10 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
     expect(targetStatusForUnservedVisit("PAUSED", "SCHEDULED", "2026-11-15", today)).toBe("PAUSED");
     expect(targetStatusForUnservedVisit("PAUSED", "SCHEDULED", "2026-11-08", today)).toBe("SCHEDULED");
 
-    // ENDED / TERMINATED cancels remaining upcoming/paused visits
+    // ENDED marks due/past SCHEDULED or PAUSED visits (<= today) as SERVED and cancels future ones;
+    // TERMINATED cancels remaining unserved visits.
+    expect(targetStatusForUnservedVisit("ENDED", "SCHEDULED", "2026-11-10", today)).toBe("SERVED");
+    expect(targetStatusForUnservedVisit("ENDED", "SCHEDULED", "2026-11-11", today)).toBe("SERVED");
     expect(targetStatusForUnservedVisit("ENDED", "SCHEDULED", "2026-11-15", today)).toBe("CANCELLED");
     expect(targetStatusForUnservedVisit("TERMINATED", "PAUSED", "2026-11-18", today)).toBe("CANCELLED");
 
@@ -414,5 +417,16 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
     expect(sql).toMatch(/create or replace function settle_cleaner_payout/i);
     expect(sql).toContain("cve.payout_id is null");
     expect(sql).not.toMatch(/\band\s+payout_id\s+is\s+null/i);
+  });
+
+  it("allows 8am - 12pm and 1pm - 5pm visit slots in migration 0018", () => {
+    const sqlPath = path.resolve(
+      __dirname,
+      "../../supabase/migrations/0018_fix_visit_slots_and_backfill.sql"
+    );
+    const sql = fs.readFileSync(sqlPath, "utf8");
+    expect(sql).toContain("'8am - 12pm'");
+    expect(sql).toContain("'1pm - 5pm'");
+    expect(sql).toContain("invoice_job_visits_slot_check");
   });
 });

@@ -12,6 +12,7 @@ import {
   expandInvoiceVisits,
   isValidIsoDate,
   lagosTodayIso,
+  normalizeSlot,
   type CanonicalSlot,
 } from "@/domain/invoice/schedule";
 import {
@@ -114,6 +115,62 @@ async function validateCleanerIds(ids: string[]): Promise<void> {
       throw new AppError("VALIDATION_ERROR", "One of the selected Cleanse Pros was not found.");
     }
   }
+}
+
+/**
+ * Computes and writes unpaid `cleaner_visit_earnings` rows for a SERVED visit,
+ * replacing any previously accrued unpaid rows for that visit. Returns the
+ * inserted rows (or [] if no attending cleaners were provided).
+ */
+async function creditServedVisitEarnings(
+  db: ReturnType<typeof serviceClient>,
+  job: {
+    invoice_number: string;
+    service_name: string;
+    property_bedrooms: number;
+    invoice_total_naira: number;
+    sessions_count: number;
+    materials_by: string;
+  },
+  visitId: string,
+  visitDate: string,
+  attendingCleanerIds: string[]
+) {
+  if (attendingCleanerIds.length === 0) return [];
+
+  const econ = computeInvoiceJobEconomics({
+    totalNaira: Number(job.invoice_total_naira || 0),
+    sessionsCount: Number(job.sessions_count || 1),
+    bedrooms: Number(job.property_bedrooms || 1),
+    materialsBy: job.materials_by,
+    cleanerCount: attendingCleanerIds.length,
+  });
+
+  await db
+    .from("cleaner_visit_earnings")
+    .delete()
+    .eq("invoice_visit_id", visitId)
+    .is("payout_id", null);
+
+  const jobLabel = `${job.invoice_number} · ${job.service_name} (${job.property_bedrooms}BR)`;
+  const rowsToInsert = attendingCleanerIds.map((cid, idx) => ({
+    source_type: "INVOICE_VISIT",
+    invoice_visit_id: visitId,
+    booking_id: null,
+    cleaner_id: cid,
+    job_label: jobLabel,
+    earned_on: visitDate,
+    gross_clean_naira: econ.pricePerCleanNaira,
+    supplies_deducted_naira: econ.suppliesPerVisitNaira,
+    net_pool_naira: econ.cleanerPoolPerCleanNaira,
+    share_bps: econ.cleanerSplits[idx]?.shareBps ?? 10000,
+    amount_naira: econ.cleanerSplits[idx]?.amountNaira ?? econ.cleanerPoolPerCleanNaira,
+    payout_id: null,
+  }));
+
+  const { error: earnErr } = await db.from("cleaner_visit_earnings").insert(rowsToInsert);
+  if (earnErr) throw new AppError("INTERNAL_ERROR", "Could not record cleaner earnings.");
+  return rowsToInsert;
 }
 
 /**
@@ -251,14 +308,15 @@ export async function syncJobFromInvoice(
     status: VisitStatus;
   }>;
 
+  const visitNormKey = (date: string, slot: string) => `${date}|${normalizeSlot(slot) || slot}`;
   const desiredKeys = new Set(desiredVisits.map((v) => `${v.date}|${v.slot}`));
   const currentByKey = new Map<string, (typeof currentVisits)[number]>();
   for (const cv of currentVisits) {
-    currentByKey.set(`${cv.visit_date}|${cv.slot}`, cv);
+    currentByKey.set(visitNormKey(cv.visit_date, cv.slot), cv);
   }
 
   const removeIds = currentVisits
-    .filter((cv) => cv.status !== "SERVED" && !desiredKeys.has(`${cv.visit_date}|${cv.slot}`))
+    .filter((cv) => cv.status !== "SERVED" && !desiredKeys.has(visitNormKey(cv.visit_date, cv.slot)))
     .map((cv) => cv.id);
 
   if (removeIds.length > 0) {
@@ -267,27 +325,83 @@ export async function syncJobFromInvoice(
 
   const toInsert = desiredVisits
     .filter((dv) => !currentByKey.has(`${dv.date}|${dv.slot}`))
-    .map((dv) => ({
-      job_id: jobId,
-      visit_date: dv.date,
-      slot: dv.slot,
-      status: targetStatusForUnservedVisit(nextStatus, "SCHEDULED", dv.date, todayIso),
-    }));
+    .map((dv) => {
+      const vStatus = targetStatusForUnservedVisit(nextStatus, "SCHEDULED", dv.date, todayIso);
+      return {
+        job_id: jobId,
+        visit_date: dv.date,
+        slot: dv.slot,
+        status: vStatus,
+        ...(vStatus === "SERVED" ? { served_at: nowIso, served_by_admin_id: admin.adminId } : {}),
+      };
+    });
 
   if (toInsert.length > 0) {
-    const { error: insErr } = await db.from("invoice_job_visits").insert(toInsert);
+    const { data: insertedVisits, error: insErr } = await db
+      .from("invoice_job_visits")
+      .insert(toInsert)
+      .select("id, visit_date, status");
     if (insErr) throw new AppError("INTERNAL_ERROR", "Could not generate scheduled job visits.");
+    if (cleanerIds.length > 0) {
+      for (const iv of insertedVisits ?? []) {
+        if (iv.status === "SERVED") {
+          await creditServedVisitEarnings(
+            db,
+            {
+              invoice_number: invoice.invoice_number,
+              service_name: jobPayload.service_name,
+              property_bedrooms: bedrooms,
+              invoice_total_naira: econ.invoiceTotalNaira,
+              sessions_count: econ.sessionsCount,
+              materials_by: materialsBy,
+            },
+            iv.id as string,
+            iv.visit_date as string,
+            cleanerIds
+          );
+        }
+      }
+    }
   }
 
   // If subscription status changed via Invoice Maker, transition kept unserved visits.
   for (const cv of currentVisits) {
-    if (!desiredKeys.has(`${cv.visit_date}|${cv.slot}`)) continue;
+    if (!desiredKeys.has(visitNormKey(cv.visit_date, cv.slot))) continue;
     const nextVStatus = targetStatusForUnservedVisit(nextStatus, cv.status, cv.visit_date, todayIso);
     if (nextVStatus !== cv.status) {
       await db
         .from("invoice_job_visits")
-        .update({ status: nextVStatus, updated_at: nowIso })
+        .update({
+          status: nextVStatus,
+          ...(nextVStatus === "SERVED"
+            ? { served_at: nowIso, served_by_admin_id: admin.adminId }
+            : {}),
+          updated_at: nowIso,
+        })
         .eq("id", cv.id);
+      if (nextVStatus === "SERVED" && cleanerIds.length > 0) {
+        const { data: paidExisting } = await db
+          .from("cleaner_visit_earnings")
+          .select("id")
+          .eq("invoice_visit_id", cv.id)
+          .limit(1);
+        if (!paidExisting || paidExisting.length === 0) {
+          await creditServedVisitEarnings(
+            db,
+            {
+              invoice_number: invoice.invoice_number,
+              service_name: jobPayload.service_name,
+              property_bedrooms: bedrooms,
+              invoice_total_naira: econ.invoiceTotalNaira,
+              sessions_count: econ.sessionsCount,
+              materials_by: materialsBy,
+            },
+            cv.id,
+            cv.visit_date,
+            cleanerIds
+          );
+        }
+      }
     }
   }
 
@@ -635,6 +749,16 @@ export async function updateInvoiceJobStatus(
     .select("id, visit_date, status")
     .eq("job_id", jobId);
 
+  let assignedIds: string[] = [];
+  if (nextStatus === "ENDED") {
+    const { data: assigned } = await db
+      .from("invoice_job_cleaners")
+      .select("cleaner_id")
+      .eq("job_id", jobId)
+      .order("slot_order", { ascending: true });
+    assignedIds = (assigned ?? []).map((r: { cleaner_id: string }) => r.cleaner_id);
+  }
+
   for (const v of visits ?? []) {
     const nextV = targetStatusForUnservedVisit(
       nextStatus,
@@ -645,8 +769,36 @@ export async function updateInvoiceJobStatus(
     if (nextV !== v.status) {
       await db
         .from("invoice_job_visits")
-        .update({ status: nextV, updated_at: nowIso })
+        .update({
+          status: nextV,
+          ...(nextV === "SERVED" ? { served_at: nowIso, served_by_admin_id: admin.adminId } : {}),
+          updated_at: nowIso,
+        })
         .eq("id", v.id);
+
+      if (nextV === "SERVED" && assignedIds.length > 0) {
+        const { data: existingEarn } = await db
+          .from("cleaner_visit_earnings")
+          .select("id")
+          .eq("invoice_visit_id", v.id)
+          .limit(1);
+        if (!existingEarn || existingEarn.length === 0) {
+          await creditServedVisitEarnings(
+            db,
+            {
+              invoice_number: String(job.invoice_number),
+              service_name: String(job.service_name),
+              property_bedrooms: Number(job.property_bedrooms || 1),
+              invoice_total_naira: Number(job.invoice_total_naira || 0),
+              sessions_count: Number(job.sessions_count || 1),
+              materials_by: String(job.materials_by ?? "cleanse"),
+            },
+            v.id as string,
+            v.visit_date as string,
+            assignedIds
+          );
+        }
+      }
     }
   }
 
@@ -783,39 +935,20 @@ export async function markInvoiceVisitStatus(
       );
     }
 
-    const econ = computeInvoiceJobEconomics({
-      totalNaira: Number(job.invoice_total_naira || 0),
-      sessionsCount: Number(job.sessions_count || 1),
-      bedrooms: Number(job.property_bedrooms || 1),
-      materialsBy: job.materials_by,
-      cleanerCount: attending.length,
-    });
-
-    // Replace any existing unpaid ledger rows for this visit cleanly.
-    await db
-      .from("cleaner_visit_earnings")
-      .delete()
-      .eq("invoice_visit_id", visitId)
-      .is("payout_id", null);
-
-    const jobLabel = `${job.invoice_number} · ${job.service_name} (${job.property_bedrooms}BR)`;
-    const rowsToInsert = attending.map((cid, idx) => ({
-      source_type: "INVOICE_VISIT",
-      invoice_visit_id: visitId,
-      booking_id: null,
-      cleaner_id: cid,
-      job_label: jobLabel,
-      earned_on: visit.visit_date,
-      gross_clean_naira: econ.pricePerCleanNaira,
-      supplies_deducted_naira: econ.suppliesPerVisitNaira,
-      net_pool_naira: econ.cleanerPoolPerCleanNaira,
-      share_bps: econ.cleanerSplits[idx]?.shareBps ?? 10000,
-      amount_naira: econ.cleanerSplits[idx]?.amountNaira ?? econ.cleanerPoolPerCleanNaira,
-      payout_id: null,
-    }));
-
-    const { error: earnErr } = await db.from("cleaner_visit_earnings").insert(rowsToInsert);
-    if (earnErr) throw new AppError("INTERNAL_ERROR", "Could not record cleaner earnings.");
+    const rowsToInsert = await creditServedVisitEarnings(
+      db,
+      {
+        invoice_number: String(job.invoice_number),
+        service_name: String(job.service_name),
+        property_bedrooms: Number(job.property_bedrooms || 1),
+        invoice_total_naira: Number(job.invoice_total_naira || 0),
+        sessions_count: Number(job.sessions_count || 1),
+        materials_by: String(job.materials_by ?? "cleanse"),
+      },
+      visitId,
+      String(visit.visit_date),
+      attending
+    );
 
     await db
       .from("invoice_job_visits")

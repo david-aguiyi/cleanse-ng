@@ -122,6 +122,14 @@ export function targetStatusForUnservedVisit(
     case "PAUSED":
       return currentVisitStatus === "SCHEDULED" && visitDate >= todayIso ? "PAUSED" : currentVisitStatus;
     case "ENDED":
+      // Completing a plan counts due/past scheduled or paused visits as Served;
+      // any visits strictly in the future are cancelled/freed.
+      if (visitDate <= todayIso && (currentVisitStatus === "SCHEDULED" || currentVisitStatus === "PAUSED")) {
+        return "SERVED";
+      }
+      return visitDate > todayIso || currentVisitStatus === "SCHEDULED" || currentVisitStatus === "PAUSED"
+        ? "CANCELLED"
+        : currentVisitStatus;
     case "TERMINATED":
       return visitDate >= todayIso || currentVisitStatus === "SCHEDULED" || currentVisitStatus === "PAUSED"
         ? "CANCELLED"
