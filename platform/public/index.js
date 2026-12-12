@@ -259,9 +259,7 @@ function updatePricing(bedrooms, animateIndicator) {
     if (perCleanEl) {
       const perCleanText = nairaFmt(Math.round(cell.total / cell.visits)) + '/clean';
       const saving = row.ONE_TIME.total * cell.visits - cell.total;
-      if (selectedPricingBedrooms === 1 && freq === 'WEEKLY') {
-        perCleanEl.textContent = 'Fixed weekly slot';
-      } else if (saving > 0) {
+      if (saving > 0) {
         perCleanEl.textContent = perCleanText + ' · Save ' + nairaFmt(saving) + '/mo';
       } else {
         perCleanEl.textContent = perCleanText;
@@ -385,13 +383,13 @@ const frequencyCardsContainer = document.getElementById('frequency-cards-contain
 const CLEANSE_PRICING = {
   1: {
     ONE_TIME: { visits: 1, total: 9000 },
-    WEEKLY:   { visits: 4, total: 20000 },
-    MONTHLY:  { visits: 8, total: 30000 },
+    WEEKLY:   { visits: 4, total: 30000 },
+    MONTHLY:  { visits: 8, total: 40000 },
   },
   2: {
     ONE_TIME: { visits: 1, total: 12000 },
     WEEKLY:   { visits: 4, total: 30000 },
-    MONTHLY:  { visits: 8, total: 40000 },
+    MONTHLY:  { visits: 8, total: 50000 },
   },
   3: {
     ONE_TIME: { visits: 1, total: 15000 },
