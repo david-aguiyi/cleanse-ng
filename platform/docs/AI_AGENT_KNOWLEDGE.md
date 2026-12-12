@@ -35,7 +35,7 @@ Cleanse.ng serves residential homes across **6 primary zones** in Ibadan:
 
 | Home Size | Routine — Once a Week (4 visits/month) | Routine — Twice a Week (8 visits/month) | One-Time Visit |
 | --- | --- | --- | --- |
-| **1 Bedroom** | ₦30,000 / month | ₦40,000 / month | ₦9,000 |
+| **1 Bedroom** | ₦25,000 / month | ₦40,000 / month | ₦9,000 |
 | **2 Bedroom** | ₦30,000 / month | ₦50,000 / month | ₦12,000 |
 | **3 Bedroom** | ₦40,000 / month | ₦60,000 / month | ₦15,000 |
 | **4 Bedroom** | ₦50,000 / month | ₦70,000 / month | ₦20,000 |

@@ -20,7 +20,7 @@ describe("formatNairaFromKobo", () => {
 
   it("matches canonical 1BR/2BR plan pricing with client CLEANSE_PRICING", () => {
     expect(resolvePlanPrice(1, "ONE_TIME")?.totalKobo).toBe(900000);
-    expect(resolvePlanPrice(1, "WEEKLY")?.totalKobo).toBe(3000000);
+    expect(resolvePlanPrice(1, "WEEKLY")?.totalKobo).toBe(2500000);
     expect(resolvePlanPrice(1, "MONTHLY")?.totalKobo).toBe(4000000);
     expect(resolvePlanPrice(2, "ONE_TIME")?.totalKobo).toBe(1200000);
     expect(resolvePlanPrice(2, "WEEKLY")?.totalKobo).toBe(3000000);

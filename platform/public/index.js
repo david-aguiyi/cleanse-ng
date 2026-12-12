@@ -383,7 +383,7 @@ const frequencyCardsContainer = document.getElementById('frequency-cards-contain
 const CLEANSE_PRICING = {
   1: {
     ONE_TIME: { visits: 1, total: 9000 },
-    WEEKLY:   { visits: 4, total: 30000 },
+    WEEKLY:   { visits: 4, total: 25000 },
     MONTHLY:  { visits: 8, total: 40000 },
   },
   2: {
