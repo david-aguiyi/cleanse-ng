@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAdminContext } from "@/auth/admin";
+import { getAdminNavCounts } from "@/domain/admin/overview-service";
 import { listCleaners } from "@/domain/cleaner/cleaner-service";
 import AdminShell from "../_components/AdminShell";
 import StatusBadge from "../_components/StatusBadge";
@@ -30,12 +31,16 @@ export default async function AdminCleaners({
     ? (searchParams.status ?? "")
     : "";
 
-  const cleaners = await listCleaners({ status: statusFilter || undefined, search: searchParams.q });
+  const [cleaners, navCounts] = await Promise.all([
+    listCleaners({ status: statusFilter || undefined, search: searchParams.q }),
+    getAdminNavCounts(),
+  ]);
 
   return (
     <AdminShell
       who={`${admin.fullName} · ${admin.role}`}
       active="cleaners"
+      navCounts={navCounts}
       breadcrumbs={[{ label: "Cleanse Pros" }]}
       title="Cleanse Pros"
       subtitle="Active roster, deployment readiness, portal credentials, and performance scores."
@@ -67,7 +72,7 @@ export default async function AdminCleaners({
                 : "/admin/cleaners"
               : `/admin/cleaners?status=${tab.id}${searchParams.q ? `&q=${encodeURIComponent(searchParams.q)}` : ""}`;
           return (
-            <Link key={tab.id || "ALL"} href={href} className={`ops-chip ${isCurrent ? "is-active" : ""}`}>
+            <Link key={tab.id || "ALL"} href={href} prefetch={true} className={`ops-chip ${isCurrent ? "is-active" : ""}`}>
               <span>{tab.label}</span>
             </Link>
           );

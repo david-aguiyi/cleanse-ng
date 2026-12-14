@@ -1686,3 +1686,48 @@ a {
     grid-template-columns: 1fr;
   }
 }
+
+/* Instant navigation progress bar & route skeleton */
+.ops-topbar {
+  position: sticky;
+}
+.ops-nav-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2.5px;
+  overflow: hidden;
+  background: rgba(74, 21, 117, 0.08);
+  pointer-events: none;
+}
+.ops-nav-progress::after {
+  content: "";
+  display: block;
+  width: 42%;
+  height: 100%;
+  background: linear-gradient(90deg, var(--primary-purple), var(--accent-lime));
+  border-radius: 999px;
+  animation: opsNavGlide 0.85s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes opsNavGlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(340%);
+  }
+}
+@keyframes opsSkelPulse {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.ops-skel {
+  background: linear-gradient(90deg, #efecf6 0%, #e4dff0 50%, #efecf6 100%);
+  border-radius: 10px;
+  animation: opsSkelPulse 1.2s ease-in-out infinite;
+}

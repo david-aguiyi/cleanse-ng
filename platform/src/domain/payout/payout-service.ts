@@ -5,6 +5,7 @@
  */
 import "server-only";
 import { serviceClient } from "@/db/service-client";
+import { cachedAdminRead, invalidateAdminCache } from "@/lib/admin-cache";
 import { AppError } from "@/http/errors";
 import { payoutConfig } from "@/config";
 import type { AdminContext } from "@/auth/admin";
@@ -126,6 +127,7 @@ export async function upsertCleanerBankAccount(
     }
     throw new AppError("INTERNAL_ERROR", "Could not save bank account details.");
   }
+  invalidateAdminCache();
   return data as CleanerBankAccount;
 }
 
@@ -238,6 +240,16 @@ export interface OperatorCleanerPayoutRow {
 }
 
 export async function listOperatorPayoutsOverview(): Promise<{
+  schemaReady: boolean;
+  todayIso: string;
+  cleaners: OperatorCleanerPayoutRow[];
+  recentPayouts: Array<PayoutReceipt & { cleaner_id: string; cleaner_name: string; cleaner_code: string }>;
+  paidSummary: PaidOverviewSummary;
+}> {
+  return cachedAdminRead("admin:payouts-overview", loadOperatorPayoutsOverview);
+}
+
+async function loadOperatorPayoutsOverview(): Promise<{
   schemaReady: boolean;
   todayIso: string;
   cleaners: OperatorCleanerPayoutRow[];
@@ -636,6 +648,7 @@ export async function settleCleanerPayout(
     });
   }
 
+  invalidateAdminCache();
   return row;
 }
 
@@ -691,5 +704,6 @@ export async function recordBookingJobEarning(bookingId: string, cleanerId: stri
     // Non-fatal: online booking completion still succeeds even if ledger write hits an unexpected conflict.
     console.warn("recordBookingJobEarning.warn", error.message);
   }
+  invalidateAdminCache();
 }
 

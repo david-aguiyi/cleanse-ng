@@ -3,6 +3,12 @@ const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   experimental: {
+    // Cache prefetched & visited dynamic /admin routes for 30s on the client
+    // (automatically invalidated whenever a mutation calls router.refresh()).
+    staleTimes: {
+      dynamic: 30,
+      static: 180,
+    },
     // Admin-only files read at runtime by route handlers (not in public/).
     outputFileTracingIncludes: {
       "/admin/invoices/maker": ["./private/invoice-maker.html"],

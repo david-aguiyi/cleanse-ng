@@ -1,5 +1,6 @@
 import "server-only";
 import { serviceClient } from "@/db/service-client";
+import { cachedAdminRead, invalidateAdminCache } from "@/lib/admin-cache";
 import { AppError } from "@/http/errors";
 import {
   DEFAULT_WHATSAPP_NUMBER,
@@ -14,29 +15,31 @@ export interface SiteSettings {
 }
 
 export async function getSiteSettings(): Promise<SiteSettings> {
-  const fallback = parseNigerianPhone(DEFAULT_WHATSAPP_NUMBER)!;
+  return cachedAdminRead("admin:site-settings", async () => {
+    const fallback = parseNigerianPhone(DEFAULT_WHATSAPP_NUMBER)!;
 
-  try {
-    const { data, error } = await serviceClient()
-      .from("site_settings")
-      .select("key, value, updated_at, updated_by")
-      .eq("key", "whatsapp_number")
-      .maybeSingle();
+    try {
+      const { data, error } = await serviceClient()
+        .from("site_settings")
+        .select("key, value, updated_at, updated_by")
+        .eq("key", "whatsapp_number")
+        .maybeSingle();
 
-    if (error || !data || !data.value) {
+      if (error || !data || !data.value) {
+        return { whatsapp: fallback };
+      }
+
+      const rawVal = typeof data.value === "string" ? data.value : JSON.stringify(data.value).replace(/"/g, "");
+      const parsed = parseNigerianPhone(rawVal);
+      return {
+        whatsapp: parsed ?? fallback,
+        updatedAt: data.updated_at,
+        updatedBy: data.updated_by,
+      };
+    } catch {
       return { whatsapp: fallback };
     }
-
-    const rawVal = typeof data.value === "string" ? data.value : JSON.stringify(data.value).replace(/"/g, "");
-    const parsed = parseNigerianPhone(rawVal);
-    return {
-      whatsapp: parsed ?? fallback,
-      updatedAt: data.updated_at,
-      updatedBy: data.updated_by,
-    };
-  } catch {
-    return { whatsapp: fallback };
-  }
+  });
 }
 
 export async function updateWhatsappSetting(
@@ -68,6 +71,7 @@ export async function updateWhatsappSetting(
     throw new AppError("INTERNAL_ERROR", `Failed to save setting: ${error.message}`, 500);
   }
 
+  invalidateAdminCache();
   return {
     whatsapp: parsed,
     updatedAt: new Date().toISOString(),

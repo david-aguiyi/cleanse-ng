@@ -5,6 +5,7 @@
  */
 import "server-only";
 import { serviceClient } from "@/db/service-client";
+import { cachedAdminRead, invalidateAdminCache } from "@/lib/admin-cache";
 import { AppError } from "@/http/errors";
 import type { AdminContext } from "@/auth/admin";
 import type { CleanerApplicationInput, UpdateApplicationInput } from "@/validation/schemas";
@@ -26,6 +27,7 @@ export async function submitApplication(input: CleanerApplicationInput, sourceIp
     .select("id")
     .single();
   if (error || !data) throw new AppError("INTERNAL_ERROR", "Could not save your application.");
+  invalidateAdminCache();
   return { id: data.id as string };
 }
 
@@ -36,22 +38,25 @@ export interface ApplicationListFilters {
 }
 
 export async function listApplications(filters: ApplicationListFilters) {
-  let query = serviceClient()
-    .from("cleaner_applications")
-    .select("id, created_at, status, full_name, whatsapp_e164, date_of_birth, gender, area, experience, available_days")
-    .order("created_at", { ascending: false })
-    .limit(Math.min(filters.limit ?? 200, 500));
+  const key = `admin:applicants:${filters.status || "ALL"}:${(filters.search || "").trim().toLowerCase()}:${filters.limit ?? 200}`;
+  return cachedAdminRead(key, async () => {
+    let query = serviceClient()
+      .from("cleaner_applications")
+      .select("id, created_at, status, full_name, whatsapp_e164, date_of_birth, gender, area, experience, available_days")
+      .order("created_at", { ascending: false })
+      .limit(Math.min(filters.limit ?? 200, 500));
 
-  if (filters.status) query = query.eq("status", filters.status);
-  if (filters.search) {
-    // Match name or address; strip characters that would break the or() filter.
-    const term = filters.search.trim().replace(/[,()%*]/g, " ");
-    query = query.or(`full_name.ilike.%${term}%,area.ilike.%${term}%`);
-  }
+    if (filters.status) query = query.eq("status", filters.status);
+    if (filters.search) {
+      // Match name or address; strip characters that would break the or() filter.
+      const term = filters.search.trim().replace(/[,()%*]/g, " ");
+      query = query.or(`full_name.ilike.%${term}%,area.ilike.%${term}%`);
+    }
 
-  const { data, error } = await query;
-  if (error) throw new AppError("INTERNAL_ERROR", "Could not load applications.");
-  return data ?? [];
+    const { data, error } = await query;
+    if (error) throw new AppError("INTERNAL_ERROR", "Could not load applications.");
+    return data ?? [];
+  });
 }
 
 export async function getApplication(id: string) {
@@ -84,6 +89,7 @@ export async function updateApplication(id: string, patch: UpdateApplicationInpu
     .select("*")
     .single();
   if (error || !data) throw new AppError("INTERNAL_ERROR", "Could not update the application.");
+  invalidateAdminCache();
   return data;
 }
 
@@ -94,6 +100,7 @@ export async function deleteApplication(id: string) {
     .delete()
     .eq("id", id);
   if (error) throw new AppError("INTERNAL_ERROR", "Could not delete application.");
+  invalidateAdminCache();
   return { deleted: true };
 }
 
@@ -108,6 +115,7 @@ export async function clearApplications(options?: { status?: string }) {
   }
   const { error } = await query;
   if (error) throw new AppError("INTERNAL_ERROR", "Could not clear applications.");
+  invalidateAdminCache();
   return { cleared: true };
 }
 

@@ -5,6 +5,7 @@
  */
 import "server-only";
 import { serviceClient } from "@/db/service-client";
+import { cachedAdminRead } from "@/lib/admin-cache";
 import { lagosTodayIso } from "@/domain/invoice/schedule";
 import {
   isMissingJobSchemaError,
@@ -164,45 +165,47 @@ function countJobsNeedingAction(
   return flagged;
 }
 
-/** Fast cache-free sidebar notification counters shown across every /admin page. */
+/** Fast SWR-cached sidebar notification counters shown across every /admin page. */
 export async function getAdminNavCounts(): Promise<AdminNavCounts> {
-  const db = serviceClient();
-  const todayIso = lagosTodayIso();
+  return cachedAdminRead("admin:nav-counts", async () => {
+    const db = serviceClient();
+    const todayIso = lagosTodayIso();
 
-  const [jobsRes, onboardingsRes, applicantsRes, earningsRes] = await Promise.all([
-    db
-      .from("invoice_jobs")
-      .select("id, status, contract_end, invoice_job_cleaners(cleaner_id)")
-      .in("status", ["ACTIVE", "PENDING"]),
-    db
-      .from("cleaner_onboardings")
-      .select("id", { count: "exact", head: true })
-      .in("status", ["SUBMITTED", "UNDER_REVIEW"]),
-    db
-      .from("cleaner_applications")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "NEW"),
-    db.from("cleaner_visit_earnings").select("cleaner_id").is("payout_id", null),
-  ]);
+    const [jobsRes, onboardingsRes, applicantsRes, earningsRes] = await Promise.all([
+      db
+        .from("invoice_jobs")
+        .select("id, status, contract_end, invoice_job_cleaners(cleaner_id)")
+        .in("status", ["ACTIVE", "PENDING"]),
+      db
+        .from("cleaner_onboardings")
+        .select("id", { count: "exact", head: true })
+        .in("status", ["SUBMITTED", "UNDER_REVIEW"]),
+      db
+        .from("cleaner_applications")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "NEW"),
+      db.from("cleaner_visit_earnings").select("cleaner_id").is("payout_id", null),
+    ]);
 
-  const flaggedJobs =
-    jobsRes.error && isMissingJobSchemaError(jobsRes.error)
-      ? 0
-      : countJobsNeedingAction((jobsRes.data ?? []) as Array<any>, todayIso).size;
+    const flaggedJobs =
+      jobsRes.error && isMissingJobSchemaError(jobsRes.error)
+        ? 0
+        : countJobsNeedingAction((jobsRes.data ?? []) as Array<any>, todayIso).size;
 
-  const unpaidProIds = new Set<string>();
-  if (!earningsRes.error && Array.isArray(earningsRes.data)) {
-    for (const row of earningsRes.data as Array<{ cleaner_id?: string }>) {
-      if (row.cleaner_id) unpaidProIds.add(row.cleaner_id);
+    const unpaidProIds = new Set<string>();
+    if (!earningsRes.error && Array.isArray(earningsRes.data)) {
+      for (const row of earningsRes.data as Array<{ cleaner_id?: string }>) {
+        if (row.cleaner_id) unpaidProIds.add(row.cleaner_id);
+      }
     }
-  }
 
-  return {
-    jobsActionNeeded: flaggedJobs,
-    onboardingsPending: onboardingsRes.error ? 0 : onboardingsRes.count ?? 0,
-    applicantsNew: applicantsRes.error ? 0 : applicantsRes.count ?? 0,
-    payoutsDuePros: unpaidProIds.size,
-  };
+    return {
+      jobsActionNeeded: flaggedJobs,
+      onboardingsPending: onboardingsRes.error ? 0 : onboardingsRes.count ?? 0,
+      applicantsNew: applicantsRes.error ? 0 : applicantsRes.count ?? 0,
+      payoutsDuePros: unpaidProIds.size,
+    };
+  });
 }
 
 function summarizeFinancials(rows: OrderFinancialRow[]): FinancialAggregate {
@@ -242,32 +245,23 @@ function summarizeFinancials(rows: OrderFinancialRow[]): FinancialAggregate {
   };
 }
 
-/** Full telemetry payload for the /admin Command Overview landing page. */
+/** Full telemetry payload for the /admin Command Overview landing page (single parallel DB wave). */
 export async function getAdminOverviewData(): Promise<AdminOverviewData> {
+  return cachedAdminRead("admin:overview", loadAdminOverviewData);
+}
+
+async function loadAdminOverviewData(): Promise<AdminOverviewData> {
   const db = serviceClient();
   const todayIso = lagosTodayIso();
   const currentMonthKey = todayIso.slice(0, 7);
 
   const JOB_SELECT_FULL =
-    "id, invoice_number, status, client_name, client_area, service_name, property_bedrooms, billing, sessions_count, contract_start, contract_end, invoice_total_naira, price_per_clean_naira, supplies_per_visit_naira, cleaner_pool_per_clean_naira, supplies_is_fixed, supplies_actual_total_naira, supplies_finalized_at, supplies_notes, created_at, updated_at, invoice_job_cleaners(slot_order, cleaner:cleaners(id, cleaner_code, full_name))";
+    "id, invoice_number, status, client_name, client_area, service_name, property_bedrooms, billing, sessions_count, contract_start, contract_end, invoice_total_naira, price_per_clean_naira, supplies_per_visit_naira, cleaner_pool_per_clean_naira, supplies_is_fixed, supplies_actual_total_naira, supplies_finalized_at, supplies_notes, created_at, updated_at, invoice_job_cleaners(slot_order, cleaner:cleaners(id, cleaner_code, full_name)), invoice_job_visits(id, visit_date, slot, status, cleaner_visit_earnings(amount_naira, payout_id))";
   const JOB_SELECT_LEGACY =
-    "id, invoice_number, status, client_name, client_area, service_name, property_bedrooms, billing, sessions_count, contract_start, contract_end, invoice_total_naira, price_per_clean_naira, supplies_per_visit_naira, cleaner_pool_per_clean_naira, created_at, updated_at, invoice_job_cleaners(slot_order, cleaner:cleaners(id, cleaner_code, full_name))";
-
-  let jobsRes = await db
-    .from("invoice_jobs")
-    .select(JOB_SELECT_FULL)
-    .order("updated_at", { ascending: false })
-    .limit(120);
-
-  if (jobsRes.error && isMissingVariableSuppliesColumnError(jobsRes.error)) {
-    jobsRes = (await db
-      .from("invoice_jobs")
-      .select(JOB_SELECT_LEGACY)
-      .order("updated_at", { ascending: false })
-      .limit(120)) as typeof jobsRes;
-  }
+    "id, invoice_number, status, client_name, client_area, service_name, property_bedrooms, billing, sessions_count, contract_start, contract_end, invoice_total_naira, price_per_clean_naira, supplies_per_visit_naira, cleaner_pool_per_clean_naira, created_at, updated_at, invoice_job_cleaners(slot_order, cleaner:cleaners(id, cleaner_code, full_name)), invoice_job_visits(id, visit_date, slot, status, cleaner_visit_earnings(amount_naira, payout_id))";
 
   const [
+    initialJobsRes,
     visitsRes,
     activeProsRes,
     onboardingsRes,
@@ -276,6 +270,11 @@ export async function getAdminOverviewData(): Promise<AdminOverviewData> {
     banksRes,
     payoutsRes,
   ] = await Promise.all([
+    db
+      .from("invoice_jobs")
+      .select(JOB_SELECT_FULL)
+      .order("updated_at", { ascending: false })
+      .limit(120),
     db
       .from("invoice_job_visits")
       .select("id, job_id, visit_date, slot, status")
@@ -307,51 +306,41 @@ export async function getAdminOverviewData(): Promise<AdminOverviewData> {
       .select("cleaner_id, period_key, cutoff_date, total_amount_naira, earning_count, settled_at"),
   ]);
 
+  let jobsRes = initialJobsRes;
+  if (jobsRes.error && isMissingVariableSuppliesColumnError(jobsRes.error)) {
+    jobsRes = (await db
+      .from("invoice_jobs")
+      .select(JOB_SELECT_LEGACY)
+      .order("updated_at", { ascending: false })
+      .limit(120)) as typeof jobsRes;
+  }
+
   const jobs =
     jobsRes.error && isMissingJobSchemaError(jobsRes.error) ? [] : ((jobsRes.data ?? []) as Array<any>);
 
-  // Load all visits & earnings for non-PENDING orders to power Supplies & Profit Margin tracking.
+  // Extract embedded visits & earnings for non-PENDING orders with zero extra DB round-trips.
   const financialJobs = jobs.filter((j) => j.status !== "PENDING");
-  const financialJobIds = financialJobs.map((j) => j.id as string);
   const allVisitsByJob = new Map<string, Array<{ id: string; status: string }>>();
   const earningsByJob = new Map<string, { paid: number; unpaid: number }>();
 
-  if (financialJobIds.length > 0) {
-    const allVisitsRes = await db
-      .from("invoice_job_visits")
-      .select("id, job_id, status")
-      .in("job_id", financialJobIds);
+  for (const j of financialJobs) {
+    const rawVisits = Array.isArray(j.invoice_job_visits) ? j.invoice_job_visits : [];
+    const visitList: Array<{ id: string; status: string }> = [];
+    let paid = 0;
+    let unpaid = 0;
 
-    const allVisits = (allVisitsRes.data ?? []) as Array<{ id: string; job_id: string; status: string }>;
-    const jobByVisit = new Map<string, string>();
-    for (const v of allVisits) {
-      const list = allVisitsByJob.get(v.job_id) ?? [];
-      list.push(v);
-      allVisitsByJob.set(v.job_id, list);
-      jobByVisit.set(v.id, v.job_id);
-    }
-
-    const allVisitIds = allVisits.map((v) => v.id);
-    if (allVisitIds.length > 0) {
-      const allEarnsRes = await db
-        .from("cleaner_visit_earnings")
-        .select("invoice_visit_id, amount_naira, payout_id")
-        .in("invoice_visit_id", allVisitIds);
-
-      for (const e of (allEarnsRes.data ?? []) as Array<{
-        invoice_visit_id: string;
-        amount_naira: number;
-        payout_id: string | null;
-      }>) {
-        const jid = jobByVisit.get(e.invoice_visit_id);
-        if (!jid) continue;
-        const prev = earningsByJob.get(jid) ?? { paid: 0, unpaid: 0 };
+    for (const v of rawVisits) {
+      visitList.push({ id: v.id, status: v.status });
+      const rawEarns = Array.isArray(v.cleaner_visit_earnings) ? v.cleaner_visit_earnings : [];
+      for (const e of rawEarns) {
         const amt = Number(e.amount_naira || 0);
-        if (e.payout_id) prev.paid += amt;
-        else prev.unpaid += amt;
-        earningsByJob.set(jid, prev);
+        if (e.payout_id) paid += amt;
+        else unpaid += amt;
       }
     }
+
+    allVisitsByJob.set(j.id, visitList);
+    earningsByJob.set(j.id, { paid, unpaid });
   }
 
   const jobMap = new Map<string, any>();

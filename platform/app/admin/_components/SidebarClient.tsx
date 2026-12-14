@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
 import type { AdminNavCounts } from "@/domain/admin/overview-service";
 import LogoutButton from "../LogoutButton";
 import OpsGuideDrawer from "./OpsGuideDrawer";
@@ -133,8 +134,16 @@ export default function SidebarClient({
   breadcrumbs: BreadcrumbItem[];
   children: ReactNode;
 }) {
+  const pathname = usePathname();
   const [navOpen, setNavOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [pendingKey, setPendingKey] = useState<AdminNavKey | null>(null);
+
+  useEffect(() => {
+    setPendingKey(null);
+  }, [pathname, active]);
+
+  const effectiveActive = pendingKey ?? active;
 
   const [whoName, whoRole] = who.split("·").map((s) => s.trim());
 
@@ -208,7 +217,15 @@ export default function SidebarClient({
       )}
 
       <aside className={`ops-sidebar ${navOpen ? "is-open" : ""}`} aria-label="Operations navigation">
-        <Link href="/admin" className="ops-brand" onClick={() => setNavOpen(false)}>
+        <Link
+          href="/admin"
+          prefetch={true}
+          className="ops-brand"
+          onClick={() => {
+            setNavOpen(false);
+            if (active !== "overview") setPendingKey("overview");
+          }}
+        >
           <div className="ops-brand-mark">
             <span className="ops-brand-dot">C</span>
             <div>
@@ -224,12 +241,19 @@ export default function SidebarClient({
               <div className="ops-nav-group-label">{group.label}</div>
               <div className="ops-nav-list">
                 {group.items.map((item) => {
-                  const isActive = active === item.key;
+                  const isActive = effectiveActive === item.key;
+                  const isHashLink = item.href.includes("#");
                   return (
                     <Link
                       key={item.key}
                       href={item.href}
-                      onClick={() => setNavOpen(false)}
+                      prefetch={!isHashLink}
+                      onClick={() => {
+                        setNavOpen(false);
+                        if (!isHashLink && active !== item.key) {
+                          setPendingKey(item.key);
+                        }
+                      }}
                       className={`ops-nav-link ${isActive ? "is-active" : ""}`}
                     >
                       <span className="ops-nav-link-left">
@@ -264,6 +288,9 @@ export default function SidebarClient({
 
       <div className="ops-stage">
         <header className="ops-topbar">
+          {pendingKey && pendingKey !== active && (
+            <div className="ops-nav-progress" aria-hidden="true" />
+          )}
           <div className="ops-topbar-left">
             <button
               type="button"
@@ -274,12 +301,12 @@ export default function SidebarClient({
               ☰
             </button>
             <nav className="ops-breadcrumbs" aria-label="Breadcrumb">
-              <Link href="/admin">Ops</Link>
+              <Link href="/admin" prefetch={true}>Ops</Link>
               {breadcrumbs.map((bc, idx) => (
                 <span key={`${bc.label}-${idx}`} style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
                   <span className="ops-breadcrumb-sep">/</span>
                   {bc.href ? (
-                    <Link href={bc.href}>{bc.label}</Link>
+                    <Link href={bc.href} prefetch={true}>{bc.label}</Link>
                   ) : (
                     <span className="ops-breadcrumb-current">{bc.label}</span>
                   )}
@@ -289,10 +316,10 @@ export default function SidebarClient({
           </div>
 
           <div className="ops-topbar-actions">
-            <Link href="/admin/invoices/new" className="ops-quick-btn is-primary">
+            <Link href="/admin/invoices/new" prefetch={true} className="ops-quick-btn is-primary">
               + New Invoice
             </Link>
-            <Link href="/admin/cleaners/new" className="ops-quick-btn">
+            <Link href="/admin/cleaners/new" prefetch={true} className="ops-quick-btn">
               + Add Cleanse Pro
             </Link>
             <button

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAdminContext } from "@/auth/admin";
+import { getAdminNavCounts } from "@/domain/admin/overview-service";
 import { listApplications, ageFromDob } from "@/domain/applicant/applicant-service";
 import { APPLICATION_STATUSES } from "@/validation/schemas";
 import { humanApplicantStatus, lagos } from "../format";
@@ -25,15 +26,19 @@ export default async function AdminApplicants({
       ? searchParams.status
       : "";
 
-  const applications = await listApplications({
-    status: statusFilter || undefined,
-    search: searchParams.q,
-  });
+  const [applications, navCounts] = await Promise.all([
+    listApplications({
+      status: statusFilter || undefined,
+      search: searchParams.q,
+    }),
+    getAdminNavCounts(),
+  ]);
 
   return (
     <AdminShell
       who={`${admin.fullName} · ${admin.role}`}
       active="applicants"
+      navCounts={navCounts}
       breadcrumbs={[{ label: "Applicants" }]}
       title="Cleanse Pro Applicants"
       subtitle="Incoming candidates from cleanse.ng/become-a-cleanse-pro. Shortlist strong fits and invite them to complete /pro/onboard."
@@ -51,6 +56,7 @@ export default async function AdminApplicants({
       <div className="ops-chips">
         <Link
           href={searchParams.q ? `/admin/applicants?q=${encodeURIComponent(searchParams.q)}` : "/admin/applicants"}
+          prefetch={true}
           className={`ops-chip ${statusFilter === "" ? "is-active" : ""}`}
         >
           All Applicants
@@ -58,7 +64,7 @@ export default async function AdminApplicants({
         {APPLICATION_STATUSES.map((s) => {
           const href = `/admin/applicants?status=${s}${searchParams.q ? `&q=${encodeURIComponent(searchParams.q)}` : ""}`;
           return (
-            <Link key={s} href={href} className={`ops-chip ${statusFilter === s ? "is-active" : ""}`}>
+            <Link key={s} href={href} prefetch={true} className={`ops-chip ${statusFilter === s ? "is-active" : ""}`}>
               {humanApplicantStatus(s).label}
             </Link>
           );

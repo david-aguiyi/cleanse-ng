@@ -8,6 +8,7 @@
  */
 import "server-only";
 import { serviceClient } from "@/db/service-client";
+import { cachedAdminRead, invalidateAdminCache } from "@/lib/admin-cache";
 import { AppError } from "@/http/errors";
 import { newCleanerCode } from "@/domain/booking/reference";
 import { isDeploymentReady } from "./readiness";
@@ -79,6 +80,7 @@ export async function pauseSelf(cleanerId: string) {
     })
     .eq("id", cleanerId)
     .neq("account_status", "SUSPENDED"); // a blocked cleaner cannot self-change
+  invalidateAdminCache();
   return { account_status: "INACTIVE" };
 }
 
@@ -99,6 +101,7 @@ export async function resumeSelf(cleanerId: string) {
     .update({ account_status: "ACTIVE", paused_at: null })
     .eq("id", cleanerId)
     .eq("account_status", "INACTIVE");
+  invalidateAdminCache();
   return { account_status: "ACTIVE" };
 }
 
@@ -141,53 +144,37 @@ export interface CleanerListFilters {
 }
 
 export async function listCleaners(filters: CleanerListFilters) {
-  const db = serviceClient();
-  let query = db
-    .from("cleaners")
-    .select(
-      "id, cleaner_code, full_name, phone_e164, account_status, availability, verified, deployment_ready, rating, completed_jobs, work_rate_label, created_at"
-    )
-    .order("created_at", { ascending: false })
-    .limit(Math.min(filters.limit ?? 100, 200));
+  const key = `admin:cleaners:${filters.status || "ALL"}:${(filters.search || "").trim().toLowerCase()}:${filters.limit ?? 100}`;
+  return cachedAdminRead(key, async () => {
+    const db = serviceClient();
+    let query = db
+      .from("cleaners")
+      .select(
+        "id, cleaner_code, full_name, phone_e164, account_status, availability, verified, deployment_ready, rating, completed_jobs, work_rate_label, created_at, invoice_job_cleaners(job:invoice_jobs(status)), cleaner_visit_earnings(id)"
+      )
+      .order("created_at", { ascending: false })
+      .limit(Math.min(filters.limit ?? 100, 200));
 
-  if (filters.status) query = query.eq("account_status", filters.status);
-  if (filters.search) query = query.ilike("full_name", `%${filters.search.trim()}%`);
+    if (filters.status) query = query.eq("account_status", filters.status);
+    if (filters.search) query = query.ilike("full_name", `%${filters.search.trim()}%`);
 
-  const { data, error } = await query;
-  if (error) throw new AppError("INTERNAL_ERROR", "Could not load cleaners.");
-  const rows = (data ?? []) as Array<Record<string, any>>;
-  if (rows.length === 0) return [];
+    const { data, error } = await query;
+    if (error) throw new AppError("INTERNAL_ERROR", "Could not load cleaners.");
+    const rows = (data ?? []) as Array<Record<string, any>>;
 
-  const cleanerIds = rows.map((c) => c.id as string);
-  const [assignmentsRes, earningsRes] = await Promise.all([
-    db
-      .from("invoice_job_cleaners")
-      .select("cleaner_id, job:invoice_jobs(status)")
-      .in("cleaner_id", cleanerIds),
-    db
-      .from("cleaner_visit_earnings")
-      .select("cleaner_id")
-      .in("cleaner_id", cleanerIds),
-  ]);
-
-  const activeJobsCount = new Map<string, number>();
-  for (const row of (assignmentsRes.data ?? []) as Array<{ cleaner_id: string; job?: { status?: string } | null }>) {
-    if (row.job?.status === "ACTIVE") {
-      activeJobsCount.set(row.cleaner_id, (activeJobsCount.get(row.cleaner_id) ?? 0) + 1);
-    }
-  }
-
-  const servedCount = new Map<string, number>();
-  for (const row of (earningsRes.data ?? []) as Array<{ cleaner_id: string }>) {
-    servedCount.set(row.cleaner_id, (servedCount.get(row.cleaner_id) ?? 0) + 1);
-  }
-
-  return rows.map((c: any) => ({
-    ...c,
-    ready: isDeploymentReady(c),
-    assigned_jobs_count: activeJobsCount.get(c.id) ?? 0,
-    served_cleans_count: Math.max(Number(c.completed_jobs || 0), servedCount.get(c.id) ?? 0),
-  }));
+    return rows.map((c: any) => {
+      const asgList = Array.isArray(c.invoice_job_cleaners) ? c.invoice_job_cleaners : [];
+      const activeJobs = asgList.filter((a: any) => a?.job?.status === "ACTIVE").length;
+      const earnCount = Array.isArray(c.cleaner_visit_earnings) ? c.cleaner_visit_earnings.length : 0;
+      const { invoice_job_cleaners: _ijc, cleaner_visit_earnings: _cve, ...rest } = c;
+      return {
+        ...rest,
+        ready: isDeploymentReady(c),
+        assigned_jobs_count: activeJobs,
+        served_cleans_count: Math.max(Number(c.completed_jobs || 0), earnCount),
+      };
+    });
+  });
 }
 
 /**
@@ -307,6 +294,7 @@ export async function createCleaner(input: CreateCleanerInput, admin: AdminConte
     tolerateMissingTable: true,
   });
   await audit(admin, "cleaner.created", cleaner.id, { email: input.email });
+  invalidateAdminCache();
 
   return { id: cleaner.id, cleaner_code: cleaner.cleaner_code };
 }
@@ -404,6 +392,7 @@ export async function updateCleaner(id: string, patch: UpdateCleanerInput, admin
   }
 
   await audit(admin, "cleaner.updated", id, { changes: patch });
+  invalidateAdminCache();
   return getCleanerAdmin(id, admin);
 }
 
@@ -471,6 +460,7 @@ export async function deleteCleanerProfile(
     full_name: cleaner.full_name,
     cleaner_code: cleaner.cleaner_code,
   });
+  invalidateAdminCache();
 
   return {
     id: cleaner.id,

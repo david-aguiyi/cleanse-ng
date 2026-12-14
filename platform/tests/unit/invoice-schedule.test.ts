@@ -119,6 +119,22 @@ describe("Invoice & Calendar Schedule Helpers", () => {
       { date: "2026-11-14", slot: "8am - 12pm" },
       { date: "2026-11-21", slot: "1pm - 5pm" },
     ]);
+
+    // Unslotted one-off invoice does not block public calendar slots, but DOES
+    // generate an operational job visit when includeUnreserved is true.
+    const unslottedOneOff = {
+      reserveCalendar: false,
+      billing: "oneoff",
+      svc: "Deep Cleaning",
+      startDate: "2026-11-12",
+      endDate: "2026-12-12",
+      visitSlot: "",
+      scheduledVisits: [],
+    };
+    expect(expandInvoiceVisits(unslottedOneOff)).toEqual([]);
+    expect(expandInvoiceVisits(unslottedOneOff, { includeUnreserved: true })).toEqual([
+      { date: "2026-11-12", slot: "8am - 12pm" },
+    ]);
   });
 
   it("maps UTC timestamps accurately into Africa/Lagos calendar dates and slots", () => {

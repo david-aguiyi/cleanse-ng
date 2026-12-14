@@ -5,6 +5,7 @@
  */
 import "server-only";
 import { serviceClient } from "@/db/service-client";
+import { cachedAdminRead, invalidateAdminCache } from "@/lib/admin-cache";
 import { AppError } from "@/http/errors";
 import type { AdminContext } from "@/auth/admin";
 import type { InvoiceSaveInput } from "@/validation/schemas";
@@ -201,25 +202,28 @@ export async function latestInvoiceDefaults(): Promise<Record<string, unknown>> 
 }
 
 export async function listInvoices(search?: string) {
-  let query = serviceClient()
-    .from("invoices")
-    .select("id, invoice_number, created_at, updated_at, client_name, client_address, total_naira, data, creator:admin_users!invoices_created_by_fkey(full_name)")
-    .order("invoice_number", { ascending: false })
-    .order("created_at", { ascending: false })
-    .limit(300);
-  if (search && search.trim()) {
-    const term = search.trim().replace(/[,()%*]/g, " ");
-    query = query.or(`invoice_number.ilike.%${term}%,client_name.ilike.%${term}%,client_address.ilike.%${term}%`);
-  }
-  const { data, error } = await query;
-  if (error) throw new AppError("INTERNAL_ERROR", "Could not load invoices.");
-  const rows = [...(data ?? [])];
-  return rows.sort((a, b) =>
-    (b.invoice_number || "").localeCompare(a.invoice_number || "", undefined, {
-      numeric: true,
-      sensitivity: "base",
-    })
-  );
+  const key = `admin:invoices:${(search || "").trim().toLowerCase()}`;
+  return cachedAdminRead(key, async () => {
+    let query = serviceClient()
+      .from("invoices")
+      .select("id, invoice_number, created_at, updated_at, client_name, client_address, total_naira, data, creator:admin_users!invoices_created_by_fkey(full_name)")
+      .order("invoice_number", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(300);
+    if (search && search.trim()) {
+      const term = search.trim().replace(/[,()%*]/g, " ");
+      query = query.or(`invoice_number.ilike.%${term}%,client_name.ilike.%${term}%,client_address.ilike.%${term}%`);
+    }
+    const { data, error } = await query;
+    if (error) throw new AppError("INTERNAL_ERROR", "Could not load invoices.");
+    const rows = [...(data ?? [])];
+    return rows.sort((a, b) =>
+      (b.invoice_number || "").localeCompare(a.invoice_number || "", undefined, {
+        numeric: true,
+        sensitivity: "base",
+      })
+    );
+  });
 }
 
 export async function deleteInvoice(id: string) {
@@ -241,6 +245,7 @@ export async function deleteInvoice(id: string) {
     throw new AppError("INTERNAL_ERROR", "Could not delete the invoice.");
   }
   if (!data) throw new AppError("INVOICE_NOT_FOUND", "Invoice not found.");
+  invalidateAdminCache();
   return data as { id: string; invoice_number: string };
 }
 

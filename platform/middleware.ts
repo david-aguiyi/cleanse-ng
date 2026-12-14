@@ -11,6 +11,15 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 type CookieToSet = { name: string; value: string; options?: CookieOptions };
 
 export async function middleware(request: NextRequest) {
+  const path = request.nextUrl.pathname;
+
+  // Redirect legacy /cleaner/* routes cleanly to /pro/* before touching auth.
+  if (path === "/cleaner" || path.startsWith("/cleaner/")) {
+    const proUrl = request.nextUrl.clone();
+    proUrl.pathname = path === "/cleaner" ? "/pro" : `/pro${path.slice("/cleaner".length)}`;
+    return NextResponse.redirect(proUrl, 308);
+  }
+
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient(
@@ -32,18 +41,13 @@ export async function middleware(request: NextRequest) {
     }
   );
 
+  // `getSession()` reads cookie state locally in ~0ms when the JWT is still valid,
+  // and automatically calls Supabase Auth to refresh cookies only when nearing expiry.
+  // Full cryptographic `getUser()` + DB role verification runs server-side in
+  // `getAdminContext()` / `getCleanerContext()` (Blueprint §6, §14).
   const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  const path = request.nextUrl.pathname;
-
-  // Redirect legacy /cleaner/* routes cleanly to /pro/*.
-  if (path === "/cleaner" || path.startsWith("/cleaner/")) {
-    const proUrl = request.nextUrl.clone();
-    proUrl.pathname = path === "/cleaner" ? "/pro" : `/pro${path.slice("/cleaner".length)}`;
-    return NextResponse.redirect(proUrl, 308);
-  }
+    data: { session },
+  } = await supabase.auth.getSession();
 
   const isAdminArea = path.startsWith("/admin") && path !== "/admin/login";
   const isProArea =
@@ -51,7 +55,7 @@ export async function middleware(request: NextRequest) {
     path !== "/pro/login" &&
     !path.startsWith("/pro/onboard");
 
-  if ((isAdminArea || isProArea) && !user) {
+  if ((isAdminArea || isProArea) && !session) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = isProArea ? "/pro/login" : "/admin/login";
     loginUrl.searchParams.set("next", path);

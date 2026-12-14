@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAdminContext } from "@/auth/admin";
+import { getAdminNavCounts } from "@/domain/admin/overview-service";
 import { listOperatorPayoutsOverview } from "@/domain/payout/payout-service";
 import { formatMonthLabel } from "@/domain/payout/payout-summary";
 import AdminShell from "../_components/AdminShell";
@@ -19,7 +20,10 @@ export default async function AdminPayoutsPage({
   const admin = await getAdminContext();
   if (!admin) redirect("/admin/login?next=/admin/payouts");
 
-  const overview = await listOperatorPayoutsOverview();
+  const [overview, navCounts] = await Promise.all([
+    listOperatorPayoutsOverview(),
+    getAdminNavCounts(),
+  ]);
   const { paidSummary } = overview;
   const totalUnpaid = overview.cleaners.reduce((s, c) => s + c.unpaid_total_naira, 0);
   const cleanersDueList = overview.cleaners.filter((c) => c.unpaid_total_naira > 0);
@@ -44,6 +48,7 @@ export default async function AdminPayoutsPage({
     <AdminShell
       who={`${admin.fullName} · ${admin.role}`}
       active="payouts"
+      navCounts={navCounts}
       breadcrumbs={[{ label: "Payouts (70%)" }]}
       title="Cleanse Pro Payouts (70% Pool)"
       subtitle="Transfer to saved bank details, confirm payouts, and track cumulative totals & workers paid in every month."
@@ -99,23 +104,25 @@ export default async function AdminPayoutsPage({
       </div>
 
       <div className="ops-chips">
-        <Link href="/admin/payouts?view=due" className={`ops-chip ${activeView === "due" ? "is-active" : ""}`}>
+        <Link href="/admin/payouts?view=due" prefetch={true} className={`ops-chip ${activeView === "due" ? "is-active" : ""}`}>
           <span>Awaiting Payment</span>
           <span className="ops-chip-count">{cleanersDueList.length}</span>
         </Link>
         <Link
           href="/admin/payouts?view=monthly"
+          prefetch={true}
           className={`ops-chip ${activeView === "monthly" ? "is-active" : ""}`}
         >
           <span>Total Paid by Month</span>
           <span className="ops-chip-count">{paidSummary.months.length}</span>
         </Link>
-        <Link href="/admin/payouts?view=all" className={`ops-chip ${activeView === "all" ? "is-active" : ""}`}>
+        <Link href="/admin/payouts?view=all" prefetch={true} className={`ops-chip ${activeView === "all" ? "is-active" : ""}`}>
           <span>All Cleanse Pros</span>
           <span className="ops-chip-count">{overview.cleaners.length}</span>
         </Link>
         <Link
           href="/admin/payouts?view=receipts"
+          prefetch={true}
           className={`ops-chip ${activeView === "receipts" ? "is-active" : ""}`}
         >
           <span>Settlement Receipts</span>

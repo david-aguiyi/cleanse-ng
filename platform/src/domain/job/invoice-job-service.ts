@@ -6,6 +6,7 @@
  */
 import "server-only";
 import { serviceClient } from "@/db/service-client";
+import { cachedAdminRead, invalidateAdminCache } from "@/lib/admin-cache";
 import { AppError } from "@/http/errors";
 import type { AdminContext } from "@/auth/admin";
 import {
@@ -87,22 +88,24 @@ export interface SelectableCleaner {
  * and Jobs panel (excludes SUSPENDED / FIRED).
  */
 export async function listSelectableCleaners(): Promise<SelectableCleaner[]> {
-  const { data, error } = await serviceClient()
-    .from("cleaners")
-    .select("id, cleaner_code, full_name, account_status, verified")
-    .in("account_status", ["ACTIVE", "ONBOARDING", "INACTIVE"])
-    .order("full_name", { ascending: true });
+  return cachedAdminRead("admin:selectable-cleaners", async () => {
+    const { data, error } = await serviceClient()
+      .from("cleaners")
+      .select("id, cleaner_code, full_name, account_status, verified")
+      .in("account_status", ["ACTIVE", "ONBOARDING", "INACTIVE"])
+      .order("full_name", { ascending: true });
 
-  if (error) {
-    console.error("listSelectableCleaners.error", error.message);
-    return [];
-  }
-  const orderWeight: Record<string, number> = { ACTIVE: 0, ONBOARDING: 1, INACTIVE: 2 };
-  return ((data ?? []) as SelectableCleaner[]).sort(
-    (a, b) =>
-      (orderWeight[a.account_status] ?? 9) - (orderWeight[b.account_status] ?? 9) ||
-      a.full_name.localeCompare(b.full_name)
-  );
+    if (error) {
+      console.error("listSelectableCleaners.error", error.message);
+      return [];
+    }
+    const orderWeight: Record<string, number> = { ACTIVE: 0, ONBOARDING: 1, INACTIVE: 2 };
+    return ((data ?? []) as SelectableCleaner[]).sort(
+      (a, b) =>
+        (orderWeight[a.account_status] ?? 9) - (orderWeight[b.account_status] ?? 9) ||
+        a.full_name.localeCompare(b.full_name)
+    );
+  });
 }
 
 async function validateCleanerIds(ids: string[]): Promise<void> {
@@ -467,6 +470,7 @@ export async function syncJobFromInvoice(
     }
   }
 
+  invalidateAdminCache();
   return { synced: true, schemaReady: true, jobId };
 }
 
@@ -513,12 +517,22 @@ export async function listInvoiceJobs(filters?: {
   status?: string;
   search?: string;
 }): Promise<{ schemaReady: boolean; jobs: AdminJobListItem[] }> {
+  const cacheKey = `admin:jobs:${filters?.status || "ALL"}:${(filters?.search || "").trim().toLowerCase()}`;
+  return cachedAdminRead(cacheKey, () => loadInvoiceJobs(filters));
+}
+
+async function loadInvoiceJobs(filters?: {
+  status?: string;
+  search?: string;
+}): Promise<{ schemaReady: boolean; jobs: AdminJobListItem[] }> {
   const db = serviceClient();
   const todayIso = lagosTodayIso();
 
   let query = db
     .from("invoice_jobs")
-    .select("*")
+    .select(
+      "*, invoice_job_cleaners(cleaner_id, slot_order, cleaner:cleaners(cleaner_code, full_name)), invoice_job_visits(id, visit_date, slot, status, cleaner_visit_earnings(amount_naira, payout_id))"
+    )
     .order("invoice_number", { ascending: false })
     .order("updated_at", { ascending: false })
     .limit(300);
@@ -542,63 +556,45 @@ export async function listInvoiceJobs(filters?: {
   const jobs = (jobsRaw ?? []) as Array<Record<string, any>>;
   if (jobs.length === 0) return { schemaReady: true, jobs: [] };
 
-  const jobIds = jobs.map((j) => j.id as string);
-  const [cleanersRes, visitsRes] = await Promise.all([
-    db
-      .from("invoice_job_cleaners")
-      .select("job_id, cleaner_id, slot_order, cleaner:cleaners(cleaner_code, full_name)")
-      .in("job_id", jobIds)
-      .order("slot_order", { ascending: true }),
-    db
-      .from("invoice_job_visits")
-      .select("id, job_id, visit_date, slot, status")
-      .in("job_id", jobIds)
-      .order("visit_date", { ascending: true }),
-  ]);
-
-  const visits = (visitsRes.data ?? []) as Array<{
-    id: string;
-    job_id: string;
-    visit_date: string;
-    slot: string;
-    status: VisitStatus;
-  }>;
-  const visitIds = visits.map((v) => v.id);
-
-  let earnings: Array<{ invoice_visit_id: string; amount_naira: number; payout_id: string | null }> = [];
-  if (visitIds.length > 0) {
-    const earnRes = await db
-      .from("cleaner_visit_earnings")
-      .select("invoice_visit_id, amount_naira, payout_id")
-      .in("invoice_visit_id", visitIds);
-    earnings = (earnRes.data ?? []) as typeof earnings;
-  }
-
   const cleanersByJob = new Map<string, Array<Record<string, any>>>();
-  for (const c of cleanersRes.data ?? []) {
-    const arr = cleanersByJob.get(c.job_id) ?? [];
-    arr.push(c);
-    cleanersByJob.set(c.job_id, arr);
-  }
-
-  const visitsByJob = new Map<string, typeof visits>();
-  const jobIdByVisit = new Map<string, string>();
-  for (const v of visits) {
-    const arr = visitsByJob.get(v.job_id) ?? [];
-    arr.push(v);
-    visitsByJob.set(v.job_id, arr);
-    jobIdByVisit.set(v.id, v.job_id);
-  }
-
+  const visitsByJob = new Map<
+    string,
+    Array<{ id: string; job_id: string; visit_date: string; slot: string; status: VisitStatus }>
+  >();
   const earnedByJob = new Map<string, { total: number; unpaid: number }>();
-  for (const e of earnings) {
-    const jid = jobIdByVisit.get(e.invoice_visit_id);
-    if (!jid) continue;
-    const prev = earnedByJob.get(jid) ?? { total: 0, unpaid: 0 };
-    const amt = Number(e.amount_naira || 0);
-    prev.total += amt;
-    if (!e.payout_id) prev.unpaid += amt;
-    earnedByJob.set(jid, prev);
+
+  for (const j of jobs) {
+    const rawCleaners = (Array.isArray(j.invoice_job_cleaners) ? j.invoice_job_cleaners : [])
+      .slice()
+      .sort((a: any, b: any) => Number(a.slot_order ?? 9) - Number(b.slot_order ?? 9));
+    cleanersByJob.set(j.id, rawCleaners);
+
+    const rawVisits = (Array.isArray(j.invoice_job_visits) ? j.invoice_job_visits : [])
+      .slice()
+      .sort((a: any, b: any) => String(a.visit_date || "").localeCompare(String(b.visit_date || "")));
+
+    const vList: Array<{ id: string; job_id: string; visit_date: string; slot: string; status: VisitStatus }> = [];
+    let total = 0;
+    let unpaid = 0;
+
+    for (const v of rawVisits) {
+      vList.push({
+        id: v.id,
+        job_id: j.id,
+        visit_date: v.visit_date,
+        slot: v.slot,
+        status: v.status as VisitStatus,
+      });
+      const rawEarns = Array.isArray(v.cleaner_visit_earnings) ? v.cleaner_visit_earnings : [];
+      for (const e of rawEarns) {
+        const amt = Number(e.amount_naira || 0);
+        total += amt;
+        if (!e.payout_id) unpaid += amt;
+      }
+    }
+
+    visitsByJob.set(j.id, vList);
+    earnedByJob.set(j.id, { total, unpaid });
   }
 
   const out: AdminJobListItem[] = jobs.map((j) => {
@@ -671,12 +667,18 @@ export async function getInvoiceJob(jobId: string) {
   if (!UUID.test(jobId)) throw new AppError("NOT_FOUND", "Job not found.");
   const db = serviceClient();
 
-  const { data: job, error } = await db
-    .from("invoice_jobs")
-    .select("*")
-    .eq("id", jobId)
-    .maybeSingle();
+  const [jobRes, selectable] = await Promise.all([
+    db
+      .from("invoice_jobs")
+      .select(
+        "*, invoice_job_cleaners(cleaner_id, slot_order, cleaner:cleaners(id, cleaner_code, full_name, phone_e164, account_status)), invoice_job_visits(*, cleaner_visit_earnings(id, invoice_visit_id, cleaner_id, amount_naira, share_bps, payout_id, cleaner:cleaners(full_name)))"
+      )
+      .eq("id", jobId)
+      .maybeSingle(),
+    listSelectableCleaners(),
+  ]);
 
+  const { data: job, error } = jobRes;
   if (error) {
     if (isMissingJobSchemaError(error)) {
       throw new AppError("INTERNAL_ERROR", "Run migration 0015_jobs_and_payouts.sql first.");
@@ -685,40 +687,31 @@ export async function getInvoiceJob(jobId: string) {
   }
   if (!job) throw new AppError("NOT_FOUND", "Job not found.");
 
-  const [cleanersRes, visitsRes, selectable] = await Promise.all([
-    db
-      .from("invoice_job_cleaners")
-      .select("cleaner_id, slot_order, cleaner:cleaners(id, cleaner_code, full_name, phone_e164, account_status)")
-      .eq("job_id", jobId)
-      .order("slot_order", { ascending: true }),
-    db
-      .from("invoice_job_visits")
-      .select("*")
-      .eq("job_id", jobId)
-      .order("visit_date", { ascending: true })
-      .order("slot", { ascending: true }),
-    listSelectableCleaners(),
-  ]);
+  const assigned = ((Array.isArray(job.invoice_job_cleaners) ? job.invoice_job_cleaners : []) as Array<
+    Record<string, any>
+  >)
+    .slice()
+    .sort((a, b) => Number(a.slot_order ?? 9) - Number(b.slot_order ?? 9));
 
-  const visits = (visitsRes.data ?? []) as Array<Record<string, any>>;
-  const visitIds = visits.map((v) => v.id as string);
-  let earningsRows: Array<Record<string, any>> = [];
-  if (visitIds.length > 0) {
-    const eRes = await db
-      .from("cleaner_visit_earnings")
-      .select("id, invoice_visit_id, cleaner_id, amount_naira, share_bps, payout_id, cleaner:cleaners(full_name)")
-      .in("invoice_visit_id", visitIds);
-    earningsRows = eRes.data ?? [];
-  }
+  const visits = ((Array.isArray(job.invoice_job_visits) ? job.invoice_job_visits : []) as Array<
+    Record<string, any>
+  >)
+    .slice()
+    .sort(
+      (a, b) =>
+        String(a.visit_date || "").localeCompare(String(b.visit_date || "")) ||
+        String(a.slot || "").localeCompare(String(b.slot || ""))
+    );
 
+  const earningsRows: Array<Record<string, any>> = [];
   const earningsByVisit = new Map<string, Array<Record<string, any>>>();
-  for (const e of earningsRows) {
-    const arr = earningsByVisit.get(e.invoice_visit_id) ?? [];
-    arr.push(e);
-    earningsByVisit.set(e.invoice_visit_id, arr);
+  for (const v of visits) {
+    const rawEarns = (Array.isArray(v.cleaner_visit_earnings) ? v.cleaner_visit_earnings : []) as Array<
+      Record<string, any>
+    >;
+    earningsByVisit.set(v.id, rawEarns);
+    for (const e of rawEarns) earningsRows.push(e);
   }
-
-  const assigned = (cleanersRes.data ?? []) as Array<Record<string, any>>;
   const pool = Number(job.cleaner_pool_per_clean_naira || 0);
   const splits = splitCleanerPool(pool, assigned.length);
   const todayIso = lagosTodayIso();
@@ -923,6 +916,7 @@ export async function updateInvoiceJobStatus(
     after_data: { status: nextStatus, reason: cleanReason },
   });
 
+  invalidateAdminCache();
   return { id: jobId, status: nextStatus };
 }
 
@@ -969,6 +963,7 @@ export async function updateInvoiceJobCleaners(
     after_data: { cleaner_ids: cleanerIds },
   });
 
+  invalidateAdminCache();
   return { id: jobId, cleaner_ids: cleanerIds };
 }
 
@@ -1149,6 +1144,7 @@ export async function updateInvoiceJobSupplies(
     },
   });
 
+  invalidateAdminCache();
   return {
     job_id: jobId,
     actual_supplies_naira: actualTotal,
@@ -1246,6 +1242,7 @@ export async function markInvoiceVisitStatus(
       })
       .eq("id", visitId);
 
+    invalidateAdminCache();
     return { visit_id: visitId, status: "SERVED" as VisitStatus, earnings: rowsToInsert };
   }
 
@@ -1268,6 +1265,7 @@ export async function markInvoiceVisitStatus(
     })
     .eq("id", visitId);
 
+  invalidateAdminCache();
   return { visit_id: visitId, status: target };
 }
 

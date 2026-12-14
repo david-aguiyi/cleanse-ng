@@ -4,6 +4,7 @@
  */
 import "server-only";
 import { serviceClient } from "@/db/service-client";
+import { cachedAdminRead, invalidateAdminCache } from "@/lib/admin-cache";
 import { AppError } from "@/http/errors";
 import { createCleaner } from "./cleaner-service";
 import type { AdminContext } from "@/auth/admin";
@@ -111,28 +112,32 @@ export async function submitOnboarding(
     }
   }
 
+  invalidateAdminCache();
   return { id: data.id as string };
 }
 
 export async function listOnboardings(filters: OnboardingListFilters = {}) {
-  const db = serviceClient();
-  let query = db
-    .from("cleaner_onboardings")
-    .select(
-      "id, created_at, status, full_name, whatsapp_e164, closest_zone, nin_digits, nin_verified, guarantor_called, photo_url, applicant_id, cleaner_id"
-    )
-    .order("created_at", { ascending: false })
-    .limit(Math.min(filters.limit ?? 100, 200));
+  const key = `admin:onboardings:${filters.status || "ALL"}:${(filters.search || "").trim().toLowerCase()}:${filters.limit ?? 100}`;
+  return cachedAdminRead(key, async () => {
+    const db = serviceClient();
+    let query = db
+      .from("cleaner_onboardings")
+      .select(
+        "id, created_at, status, full_name, whatsapp_e164, closest_zone, nin_digits, nin_verified, guarantor_called, photo_url, applicant_id, cleaner_id"
+      )
+      .order("created_at", { ascending: false })
+      .limit(Math.min(filters.limit ?? 100, 200));
 
-  if (filters.status) query = query.eq("status", filters.status);
-  if (filters.search) {
-    const term = filters.search.trim().replace(/[,()%*]/g, " ");
-    query = query.or(`full_name.ilike.%${term}%,whatsapp_e164.ilike.%${term}%,nin_digits.ilike.%${term}%`);
-  }
+    if (filters.status) query = query.eq("status", filters.status);
+    if (filters.search) {
+      const term = filters.search.trim().replace(/[,()%*]/g, " ");
+      query = query.or(`full_name.ilike.%${term}%,whatsapp_e164.ilike.%${term}%,nin_digits.ilike.%${term}%`);
+    }
 
-  const { data, error } = await query;
-  if (error) throw new AppError("INTERNAL_ERROR", "Could not load onboarding records.");
-  return data ?? [];
+    const { data, error } = await query;
+    if (error) throw new AppError("INTERNAL_ERROR", "Could not load onboarding records.");
+    return data ?? [];
+  });
 }
 
 export async function getOnboarding(id: string) {
@@ -184,6 +189,7 @@ export async function updateOnboardingReview(
     .single();
 
   if (error || !data) throw new AppError("INTERNAL_ERROR", "Could not update review.");
+  invalidateAdminCache();
   return data;
 }
 
@@ -252,6 +258,7 @@ export async function approveAndCreateCleaner(
     }
   }
 
+  invalidateAdminCache();
   return { cleaner_id: cleaner.id, cleaner_code: cleaner.cleaner_code };
 }
 
@@ -261,5 +268,6 @@ export async function deleteOnboarding(id: string) {
     .delete()
     .eq("id", id);
   if (error) throw new AppError("INTERNAL_ERROR", "Could not delete onboarding record.");
+  invalidateAdminCache();
   return { deleted: true };
 }

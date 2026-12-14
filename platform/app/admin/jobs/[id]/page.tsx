@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect, notFound } from "next/navigation";
 import { getAdminContext } from "@/auth/admin";
+import { getAdminNavCounts } from "@/domain/admin/overview-service";
 import { getInvoiceJob } from "@/domain/job/invoice-job-service";
 import { AppError } from "@/http/errors";
 import AdminShell from "../../_components/AdminShell";
@@ -16,8 +17,12 @@ export default async function AdminJobDetailPage({ params }: { params: { id: str
   if (!admin) redirect(`/admin/login?next=/admin/jobs/${params.id}`);
 
   let data;
+  let navCounts;
   try {
-    data = await getInvoiceJob(params.id);
+    [data, navCounts] = await Promise.all([
+      getInvoiceJob(params.id),
+      getAdminNavCounts(),
+    ]);
   } catch (err) {
     if (err instanceof AppError && err.code === "NOT_FOUND") notFound();
     throw err;
@@ -63,6 +68,7 @@ export default async function AdminJobDetailPage({ params }: { params: { id: str
     <AdminShell
       who={`${admin.fullName} · ${admin.role}`}
       active="jobs"
+      navCounts={navCounts}
       breadcrumbs={[
         { label: "Jobs & Visits", href: "/admin/jobs" },
         { label: `${job.invoice_number} · ${job.client_name || "Client Job"}` },

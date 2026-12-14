@@ -314,7 +314,7 @@ export default function OrderFinancialsPanel({
                     <tr>
                       <td>
                         <Link
-                          href={`/admin/jobs/${row.jobId}`}
+                          href={`/admin/jobs/${row.jobId}`} prefetch={true}
                           style={{ fontFamily: "var(--font-header)", fontWeight: 600, color: "var(--primary-purple)", textDecoration: "none" }}
                         >
                           {row.invoiceNumber}
@@ -531,7 +531,7 @@ export default function OrderFinancialsPanel({
                   <tr key={row.jobId}>
                     <td>
                       <Link
-                        href={`/admin/jobs/${row.jobId}`}
+                        href={`/admin/jobs/${row.jobId}`} prefetch={true}
                         style={{ fontFamily: "var(--font-header)", fontWeight: 600, color: "var(--primary-purple)", textDecoration: "none" }}
                       >
                         {row.invoiceNumber}

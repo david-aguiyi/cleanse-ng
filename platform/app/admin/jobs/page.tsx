@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAdminContext } from "@/auth/admin";
+import { getAdminNavCounts } from "@/domain/admin/overview-service";
 import { listInvoiceJobs } from "@/domain/job/invoice-job-service";
 import { JOB_STATUSES } from "@/domain/job/pricing";
 import AdminShell from "../_components/AdminShell";
@@ -38,10 +39,13 @@ export default async function AdminJobsPage({
         : undefined;
 
   const search = searchParams.q || undefined;
-  const { schemaReady, jobs } = await listInvoiceJobs({
-    status: dbStatusFilter,
-    search,
-  });
+  const [{ schemaReady, jobs }, navCounts] = await Promise.all([
+    listInvoiceJobs({
+      status: dbStatusFilter,
+      search,
+    }),
+    getAdminNavCounts(),
+  ]);
 
   const visibleJobs = isCustomNeedsPro
     ? jobs.filter((j) => j.status === "ACTIVE" && j.cleaners.length === 0)
@@ -59,6 +63,7 @@ export default async function AdminJobsPage({
     <AdminShell
       who={`${admin.fullName} · ${admin.role}`}
       active="jobs"
+      navCounts={navCounts}
       breadcrumbs={[{ label: "Jobs & Visits" }]}
       title="Jobs &amp; Visits"
       subtitle="Automatically created from saved invoices. Assign 1–2 Cleanse Pros, manage contract status, and mark cleans Served."
@@ -115,7 +120,7 @@ export default async function AdminJobsPage({
                 : "/admin/jobs"
               : `/admin/jobs?status=${tab.id}${search ? `&q=${encodeURIComponent(search)}` : ""}`;
           return (
-            <Link key={tab.id} href={href} className={`ops-chip ${isCurrent ? "is-active" : ""}`}>
+            <Link key={tab.id} href={href} prefetch={true} className={`ops-chip ${isCurrent ? "is-active" : ""}`}>
               <span>{tab.label}</span>
             </Link>
           );

@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAdminContext } from "@/auth/admin";
+import { getAdminNavCounts } from "@/domain/admin/overview-service";
 import { listInvoices } from "@/domain/invoice/invoice-service";
 import { serviceClient } from "@/db/service-client";
+import { cachedAdminRead } from "@/lib/admin-cache";
 import { lagosTodayIso, summariseInvoiceSchedule } from "@/domain/invoice/schedule";
 import { humanJobStatus, lagos, nairaAmount, shortDate } from "../format";
 import AdminShell from "../_components/AdminShell";
@@ -41,26 +43,26 @@ export default async function AdminInvoices({
     ? searchParams.filter
     : "all") as FilterId;
 
-  const invoices = await listInvoices(searchParams.q);
+  const [invoices, jobRows, navCounts] = await Promise.all([
+    listInvoices(searchParams.q),
+    cachedAdminRead("admin:invoice-job-links", async () => {
+      try {
+        const { data } = await serviceClient()
+          .from("invoice_jobs")
+          .select("id, invoice_id, status");
+        return (data ?? []) as Array<{ id: string; invoice_id: string; status: string }>;
+      } catch {
+        return [] as Array<{ id: string; invoice_id: string; status: string }>;
+      }
+    }),
+    getAdminNavCounts(),
+  ]);
   const today = lagosTodayIso();
 
   // Map invoice_id -> synced job record so each row links cleanly to its Job.
   const jobMap = new Map<string, { id: string; status: string }>();
-  if (invoices.length > 0) {
-    try {
-      const { data: jobRows } = await serviceClient()
-        .from("invoice_jobs")
-        .select("id, invoice_id, status")
-        .in(
-          "invoice_id",
-          invoices.map((i: Record<string, any>) => i.id)
-        );
-      for (const row of (jobRows ?? []) as Array<{ id: string; invoice_id: string; status: string }>) {
-        jobMap.set(row.invoice_id, { id: row.id, status: row.status });
-      }
-    } catch {
-      // Ignore if migration 0015 not applied yet.
-    }
+  for (const row of jobRows) {
+    jobMap.set(row.invoice_id, { id: row.id, status: row.status });
   }
 
   const enriched = invoices.map((inv: Record<string, any>) => {
@@ -84,6 +86,7 @@ export default async function AdminInvoices({
     <AdminShell
       who={`${admin.fullName} · ${admin.role}`}
       active="invoices"
+      navCounts={navCounts}
       breadcrumbs={[{ label: "Invoices" }]}
       title="Invoices"
       subtitle="Create & download customer invoice PDFs. Saving automatically syncs a Job & reserves booking calendar slots."
@@ -102,7 +105,7 @@ export default async function AdminInvoices({
                 : "/admin/invoices"
               : `/admin/invoices?filter=${tab.id}${searchParams.q ? `&q=${encodeURIComponent(searchParams.q)}` : ""}`;
           return (
-            <Link key={tab.id} href={href} className={`ops-chip ${filter === tab.id ? "is-active" : ""}`}>
+            <Link key={tab.id} href={href} prefetch={true} className={`ops-chip ${filter === tab.id ? "is-active" : ""}`}>
               <span>{tab.label}</span>
               <span className="ops-chip-count">{counts[tab.id]}</span>
             </Link>

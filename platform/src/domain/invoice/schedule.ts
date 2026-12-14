@@ -219,7 +219,8 @@ export function expandInvoiceVisits(
   if (!data || typeof data !== "object") return [];
   if (!options?.includeUnreserved && data.reserveCalendar === false) return [];
 
-  const fallbackSlot = normalizeSlot(data.visitSlot);
+  const fallbackSlot =
+    normalizeSlot(data.visitSlot) ?? (options?.includeUnreserved ? "8am - 12pm" : null);
   const explicit = data.scheduledVisits;
 
   if (Array.isArray(explicit) && explicit.length > 0) {
@@ -235,11 +236,11 @@ export function expandInvoiceVisits(
       } else if (raw && typeof raw === "object") {
         const entry = raw as Record<string, unknown>;
         dateStr = entry.date;
-        rawSlot = entry.slot ?? fallbackSlot;
+        rawSlot = entry.slot || fallbackSlot;
       }
 
       if (!isValidIsoDate(dateStr)) continue;
-      const slot = normalizeSlot(rawSlot);
+      const slot = normalizeSlot(rawSlot) ?? fallbackSlot;
       if (!slot) continue;
 
       const cleanDate = dateStr.trim();
@@ -261,7 +262,7 @@ export function expandInvoiceVisits(
     startDate: data.startDate,
     endDate: data.endDate,
     visitDays: data.visitDays,
-    visitSlot: data.visitSlot,
+    visitSlot: fallbackSlot ?? data.visitSlot,
   });
 }
 

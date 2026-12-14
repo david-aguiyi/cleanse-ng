@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAdminContext } from "@/auth/admin";
+import { getAdminNavCounts } from "@/domain/admin/overview-service";
 import { listOnboardings } from "@/domain/cleaner/onboarding-service";
 import AdminShell from "../_components/AdminShell";
 import StatusBadge from "../_components/StatusBadge";
@@ -29,15 +30,19 @@ export default async function AdminOnboardings({
     ? (searchParams.status ?? "")
     : "";
 
-  const rows = await listOnboardings({
-    status: statusFilter || undefined,
-    search: searchParams.q,
-  });
+  const [rows, navCounts] = await Promise.all([
+    listOnboardings({
+      status: statusFilter || undefined,
+      search: searchParams.q,
+    }),
+    getAdminNavCounts(),
+  ]);
 
   return (
     <AdminShell
       who={`${admin.fullName} · ${admin.role}`}
       active="onboardings"
+      navCounts={navCounts}
       breadcrumbs={[{ label: "Onboarding & NIN" }]}
       title={`Onboarding & NIN Verification (${rows.length})`}
       subtitle="Submissions from /pro/onboard. Verify identity photo & NIN, call the guarantor, then approve to create the Pro account."
@@ -57,7 +62,7 @@ export default async function AdminOnboardings({
                 : "/admin/onboardings"
               : `/admin/onboardings?status=${tab.id}${searchParams.q ? `&q=${encodeURIComponent(searchParams.q)}` : ""}`;
           return (
-            <Link key={tab.id || "ALL"} href={href} className={`ops-chip ${isCurrent ? "is-active" : ""}`}>
+            <Link key={tab.id || "ALL"} href={href} prefetch={true} className={`ops-chip ${isCurrent ? "is-active" : ""}`}>
               <span>{tab.label}</span>
             </Link>
           );
