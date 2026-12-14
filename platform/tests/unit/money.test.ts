@@ -32,7 +32,9 @@ describe("formatNairaFromKobo", () => {
     const clientPricing = vm.runInNewContext(`(${m![1]})`) as Record<number, Record<string, { visits: number; total: number }>>;
     for (const beds of [1, 2, 3, 4, 5]) {
       for (const freq of ["ONE_TIME", "WEEKLY", "MONTHLY"] as const) {
-        expect(clientPricing[beds][freq].total * 100).toBe(resolvePlanPrice(beds, freq)?.totalKobo);
+        const clientCell = clientPricing[beds]?.[freq];
+        expect(clientCell).toBeDefined();
+        expect((clientCell?.total ?? 0) * 100).toBe(resolvePlanPrice(beds, freq)?.totalKobo);
       }
     }
   });

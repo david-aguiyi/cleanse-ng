@@ -139,7 +139,7 @@ export default async function AdminJobDetailPage({ params }: { params: { id: str
         </div>
 
         <div className="card">
-          <h3>Per-Clean Economics &amp; 70% Pool</h3>
+          <h3>Economics, Supplies &amp; Margin</h3>
           <div className="kv">
             <span className="k">Invoice Total ({job.sessions_count} cleans)</span>
             <strong>{nairaAmount(job.invoice_total_naira)}</strong>
@@ -150,10 +150,17 @@ export default async function AdminJobDetailPage({ params }: { params: { id: str
           </div>
           <div className="kv">
             <span className="k">
-              Internal Supplies ({job.property_bedrooms <= 2 ? "1–2BR ₦800" : "3+ BR ₦1,500"})
+              {job.supplies_is_fixed
+                ? `Supplies · Fixed (${job.property_bedrooms <= 2 ? "1–2BR ₦800" : "3+ BR ₦1,500"})`
+                : `Supplies · Variable (${
+                    job.supplies_actual_total_naira != null ? "Actual saved" : "Pending actual"
+                  })`}
             </span>
             <span style={{ color: "#991b1b", fontWeight: 700 }}>
-              -{nairaAmount(job.supplies_per_visit_naira)} / visit
+              -{nairaAmount(job.margin.suppliesTotalNaira)} total
+              {Number(job.sessions_count || 1) > 1
+                ? ` (${nairaAmount(job.supplies_per_visit_naira)}/visit)`
+                : ""}
             </span>
           </div>
           <div className="kv">
@@ -168,7 +175,13 @@ export default async function AdminJobDetailPage({ params }: { params: { id: str
           </div>
           <div className="kv">
             <span className="k">Full Plan Cleaner Pool ({job.sessions_count} cleans)</span>
-            <strong>{nairaAmount(job.plan_cleaner_cut_naira)}</strong>
+            <strong>{nairaAmount(job.margin.cleanerPayoutNaira)}</strong>
+          </div>
+          <div className="kv">
+            <span className="k">Cleanse Net Profit &amp; Margin</span>
+            <strong style={{ color: job.margin.netProfitNaira >= 0 ? "#065f46" : "#991b1b" }}>
+              {nairaAmount(job.margin.netProfitNaira)} ({job.margin.profitMarginPct}%)
+            </strong>
           </div>
           <div className="kv">
             <span className="k">Visits Served So Far</span>
@@ -182,6 +195,14 @@ export default async function AdminJobDetailPage({ params }: { params: { id: str
       <ManageInvoiceJob
         jobId={job.id}
         status={job.status}
+        serviceName={String(job.service_name || "")}
+        sessionsCount={Math.max(1, Number(job.sessions_count || 1))}
+        invoiceTotalNaira={Number(job.invoice_total_naira || 0)}
+        propertyBedrooms={Math.max(1, Number(job.property_bedrooms || 1))}
+        suppliesIsFixed={Boolean(job.supplies_is_fixed)}
+        suppliesActualTotalNaira={job.supplies_actual_total_naira ?? null}
+        suppliesPerVisitNaira={Number(job.supplies_per_visit_naira || 0)}
+        suppliesNotes={job.supplies_notes ?? null}
         cleanerPoolPerClean={Number(job.cleaner_pool_per_clean_naira || 0)}
         assignedCleaners={cleaners}
         selectableCleaners={selectable_cleaners}

@@ -5,6 +5,7 @@ import { getAdminOverviewData } from "@/domain/admin/overview-service";
 import AdminShell from "./_components/AdminShell";
 import StatusBadge from "./_components/StatusBadge";
 import WorkflowBanner from "./WorkflowBanner";
+import OrderFinancialsPanel from "./OrderFinancialsPanel";
 import { humanJobStatus, humanVisitStatus, nairaAmount, shortDate } from "./format";
 
 export const runtime = "nodejs";
@@ -15,7 +16,19 @@ export default async function AdminOverviewPage() {
   if (!admin) redirect("/admin/login?next=/admin");
 
   const data = await getAdminOverviewData();
-  const { kpis, attention, todayVisits, recentJobs, todayIso, counts } = data;
+  const {
+    kpis,
+    attention,
+    todayVisits,
+    recentJobs,
+    orderFinancials,
+    financialSummary,
+    todayIso,
+    currentMonthKey,
+    counts,
+  } = data;
+
+  const headlineFin = financialSummary.allTime;
 
   return (
     <AdminShell
@@ -24,16 +37,27 @@ export default async function AdminOverviewPage() {
       navCounts={counts}
       breadcrumbs={[{ label: "Overview" }]}
       title="Operations Command Center"
-      subtitle={`Today in Ibadan (${shortDate(todayIso)}): monitor scheduled cleans, clear blockers, and keep Cleanse Pros ready.`}
+      subtitle={`Ibadan · ${shortDate(todayIso)} — monitor today's cleans, track supplies spend, and review per-order profit margins.`}
+      actions={
+        <>
+          <Link href="#supplies-tracker" className="ops-quick-btn">
+            Supplies Spend
+          </Link>
+          <Link href="#profit-margin" className="ops-quick-btn">
+            Profit Margins
+          </Link>
+        </>
+      }
     >
       <WorkflowBanner />
 
+      {/* Executive KPI Strip */}
       <div className="ops-kpi-grid">
         <Link href="/admin/jobs" className="ops-kpi-card">
-          <span className="ops-kpi-label">Today&apos;s Scheduled Cleans</span>
+          <span className="ops-kpi-label">Today&apos;s Cleans</span>
           <span className="ops-kpi-value">{kpis.todayTotal}</span>
           <span className="ops-kpi-sub">
-            {kpis.todayServed} served · {kpis.todayUpcoming} upcoming today
+            {kpis.todayServed} served · {kpis.todayUpcoming} upcoming · {kpis.activeJobsCount} active plans
           </span>
         </Link>
 
@@ -41,18 +65,10 @@ export default async function AdminOverviewPage() {
           href="/admin/jobs"
           className={`ops-kpi-card ${kpis.jobsActionNeeded > 0 ? "is-warn" : ""}`}
         >
-          <span className="ops-kpi-label">Jobs Needing Action</span>
-          <span className="ops-kpi-value">{kpis.jobsActionNeeded}</span>
+          <span className="ops-kpi-label">Needs Attention</span>
+          <span className="ops-kpi-value">{attention.length}</span>
           <span className="ops-kpi-sub">
-            {kpis.activeJobsCount} active jobs total
-          </span>
-        </Link>
-
-        <Link href="/admin/onboardings" className="ops-kpi-card">
-          <span className="ops-kpi-label">Hiring &amp; Onboarding Queue</span>
-          <span className="ops-kpi-value">{kpis.hiringQueueCount}</span>
-          <span className="ops-kpi-sub">
-            {kpis.activeProsCount} active Cleanse Pros ready
+            {kpis.jobsActionNeeded} job blockers · {kpis.hiringQueueCount} hiring queue · {kpis.activeProsCount} active Pros
           </span>
         </Link>
 
@@ -60,126 +76,75 @@ export default async function AdminOverviewPage() {
           href="/admin/payouts"
           className={`ops-kpi-card ${kpis.unpaidPoolNaira > 0 ? "is-warn" : ""}`}
         >
-          <span className="ops-kpi-label">Unpaid Pool &amp; Total Paid</span>
+          <span className="ops-kpi-label">Unpaid 70% Pool</span>
           <span className="ops-kpi-value">{nairaAmount(kpis.unpaidPoolNaira)}</span>
           <span className="ops-kpi-sub">
-            Owed to {kpis.unpaidProsCount} {kpis.unpaidProsCount === 1 ? "Pro" : "Pros"} ·{" "}
-            {kpis.currentMonthLabel} paid: <strong>{nairaAmount(kpis.paidThisMonthNaira)}</strong> ({kpis.paidThisMonthWorkersCount}{" "}
-            {kpis.paidThisMonthWorkersCount === 1 ? "worker" : "workers"}) · All-time:{" "}
-            {nairaAmount(kpis.paidTotalAllTimeNaira)}
+            Owed to {kpis.unpaidProsCount} {kpis.unpaidProsCount === 1 ? "Pro" : "Pros"} · Paid {kpis.currentMonthLabel}:{" "}
+            <strong>{nairaAmount(kpis.paidThisMonthNaira)}</strong>
+          </span>
+        </Link>
+
+        <Link href="#profit-margin" className="ops-kpi-card is-hero">
+          <span className="ops-kpi-label">Cleanse Net Profit</span>
+          <span className="ops-kpi-value">{nairaAmount(headlineFin.netProfitNaira)}</span>
+          <span className="ops-kpi-sub">
+            <strong>{headlineFin.profitMarginPct}%</strong> margin · Supplies:{" "}
+            {nairaAmount(headlineFin.suppliesTotalNaira)}
           </span>
         </Link>
       </div>
 
+      {/* Band 1: Operations Today */}
       <div className="ops-overview-grid">
-        {/* Left: Needs Attention + Recent Jobs */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-          <section className="card" style={{ padding: 20 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 12 }}>
-              <div>
-                <h2 style={{ fontSize: 16, margin: 0 }}>Needs Attention Right Now</h2>
-                <p className="muted" style={{ margin: "2px 0 0", fontSize: 13 }}>
-                  Unassigned jobs, pending quotes, contract renewals, and hiring approvals.
-                </p>
-              </div>
-              <span className="pill neutral">{attention.length} items</span>
+        <section className="ops-fin-card" style={{ padding: 20 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 12 }}>
+            <div>
+              <div className="ops-section-eyebrow">Priority Queue</div>
+              <h2 className="ops-section-title" style={{ fontSize: 16.5 }}>Needs Attention Right Now</h2>
             </div>
+            <span className="pill neutral">{attention.length} items</span>
+          </div>
 
-            {attention.length === 0 ? (
-              <div
-                style={{
-                  padding: "20px 16px",
-                  borderRadius: 12,
-                  background: "#ecfdf3",
-                  border: "1px solid #bbf7d0",
-                  color: "#065f46",
-                  fontSize: 13.5,
-                  fontWeight: 600,
-                }}
-              >
-                All caught up! No urgent job blockers, pending onboardings, or missing payout bank accounts right now.
-              </div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                {attention.map((item) => (
-                  <div
-                    key={item.id}
-                    className={`ops-action-banner tone-${item.tone}`}
-                    style={{ marginBottom: 0, padding: "12px 14px" }}
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div className="ops-action-title">{item.title}</div>
-                      <div className="ops-action-desc">{item.detail}</div>
-                    </div>
-                    <Link href={item.href} className="ops-quick-btn" style={{ whiteSpace: "nowrap" }}>
-                      {item.cta}
-                    </Link>
+          {attention.length === 0 ? (
+            <div
+              style={{
+                padding: "18px 16px",
+                borderRadius: 12,
+                background: "#ecfdf3",
+                border: "1px solid #bbf7d0",
+                color: "#065f46",
+                fontSize: 13.5,
+                fontWeight: 600,
+              }}
+            >
+              All caught up! No urgent job blockers, pending supplies costs, onboardings, or missing bank accounts right now.
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {attention.map((item) => (
+                <div
+                  key={item.id}
+                  className={`ops-action-banner tone-${item.tone}`}
+                  style={{ marginBottom: 0, padding: "12px 14px" }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div className="ops-action-title">{item.title}</div>
+                    <div className="ops-action-desc">{item.detail}</div>
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className="card" style={{ padding: 20 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 12 }}>
-              <h2 style={{ fontSize: 16, margin: 0 }}>Recent Invoice Jobs</h2>
-              <Link href="/admin/jobs" style={{ fontSize: 13, fontWeight: 700 }}>
-                View all Jobs →
-              </Link>
-            </div>
-
-            {recentJobs.length === 0 ? (
-              <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
-                No invoice jobs yet. Create your first customer invoice to see it synced here automatically.
-              </p>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {recentJobs.map((j) => (
-                  <Link
-                    key={j.id}
-                    href={`/admin/jobs/${j.id}`}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 12,
-                      padding: "10px 12px",
-                      borderRadius: 10,
-                      border: "1px solid var(--border)",
-                      textDecoration: "none",
-                      color: "inherit",
-                      background: "var(--off-white)",
-                    }}
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, fontSize: 13.5, color: "var(--deep-purple)" }}>
-                        {j.invoice_number} · {j.client_name}
-                      </div>
-                      <div className="muted" style={{ fontSize: 12 }}>
-                        {j.service_name} · {j.client_area} ·{" "}
-                        {j.cleaner_count === 0 ? (
-                          <strong style={{ color: "#b45309" }}>No Pro assigned</strong>
-                        ) : (
-                          `${j.cleaner_count} Pro${j.cleaner_count > 1 ? "s" : ""}`
-                        )}
-                      </div>
-                    </div>
-                    <StatusBadge status={humanJobStatus(j.status)} />
+                  <Link href={item.href} className="ops-quick-btn" style={{ whiteSpace: "nowrap" }}>
+                    {item.cta}
                   </Link>
-                ))}
-              </div>
-            )}
-          </section>
-        </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
 
-        {/* Right: Today's Clean Schedule */}
-        <section className="card" style={{ padding: 20 }}>
+        <section className="ops-fin-card" style={{ padding: 20 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 14 }}>
             <div>
-              <h2 style={{ fontSize: 16, margin: 0 }}>Today&apos;s Clean Schedule</h2>
-              <p className="muted" style={{ margin: "2px 0 0", fontSize: 13 }}>
-                Scheduled visits for {shortDate(todayIso)}. Tap a visit to mark Served or adjust attendance.
-              </p>
+              <div className="ops-section-eyebrow">Daily Dispatch</div>
+              <h2 className="ops-section-title" style={{ fontSize: 16.5 }}>Today&apos;s Clean Schedule</h2>
             </div>
             <Link href="/admin/invoices/new" className="ops-quick-btn">
               + Invoice
@@ -189,17 +154,17 @@ export default async function AdminOverviewPage() {
           {todayVisits.length === 0 ? (
             <div
               style={{
-                padding: "28px 18px",
+                padding: "26px 18px",
                 textAlign: "center",
                 border: "1px dashed var(--border)",
                 borderRadius: 12,
               }}
             >
-              <div style={{ fontWeight: 700, color: "var(--deep-purple)", marginBottom: 4 }}>
+              <div style={{ fontFamily: "var(--font-header)", fontWeight: 600, color: "var(--deep-purple)", marginBottom: 4 }}>
                 No visits scheduled for today
               </div>
               <div className="muted" style={{ fontSize: 13, marginBottom: 12 }}>
-                Create an invoice with today&apos;s date or manage active recurring contracts in Jobs &amp; Visits.
+                Create an invoice with today&apos;s date or manage active contracts in Jobs &amp; Visits.
               </div>
               <Link href="/admin/jobs" className="ops-quick-btn">
                 Open Jobs &amp; Visits →
@@ -228,7 +193,7 @@ export default async function AdminOverviewPage() {
                         style={{
                           fontFamily: "var(--font-header)",
                           fontSize: 12,
-                          fontWeight: 800,
+                          fontWeight: 600,
                           color: "var(--primary-purple)",
                           background: "rgba(181, 188, 255, 0.25)",
                           padding: "2px 8px",
@@ -250,7 +215,7 @@ export default async function AdminOverviewPage() {
                     <div style={{ fontSize: 12.5, marginTop: 4 }}>
                       {v.cleaners.length === 0 ? (
                         <span style={{ color: "#991b1b", fontWeight: 700 }}>
-                          ⚠️ No Cleanse Pro assigned yet
+                          No Cleanse Pro assigned yet
                         </span>
                       ) : (
                         <span>
@@ -270,6 +235,68 @@ export default async function AdminOverviewPage() {
           )}
         </section>
       </div>
+
+      {/* Band 2: Supplies Spend Tracker & Profit Margin per Order */}
+      <OrderFinancialsPanel
+        orders={orderFinancials}
+        currentMonthKey={currentMonthKey}
+        currentMonthLabel={kpis.currentMonthLabel}
+      />
+
+      {/* Band 3: Recent Orders */}
+      <section className="ops-fin-card" style={{ marginTop: 22, padding: 20 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 12 }}>
+          <div>
+            <div className="ops-section-eyebrow">Recent Activity</div>
+            <h2 className="ops-section-title" style={{ fontSize: 16.5 }}>Recent Invoice Jobs</h2>
+          </div>
+          <Link href="/admin/jobs" style={{ fontSize: 13, fontWeight: 700, textDecoration: "none" }}>
+            View all Jobs →
+          </Link>
+        </div>
+
+        {recentJobs.length === 0 ? (
+          <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+            No invoice jobs yet. Create your first customer invoice to see it synced here automatically.
+          </p>
+        ) : (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 10 }}>
+            {recentJobs.map((j) => (
+              <Link
+                key={j.id}
+                href={`/admin/jobs/${j.id}`}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 12,
+                  padding: "11px 14px",
+                  borderRadius: 12,
+                  border: "1px solid var(--border)",
+                  textDecoration: "none",
+                  color: "inherit",
+                  background: "var(--off-white)",
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 13.5, color: "var(--deep-purple)" }}>
+                    {j.invoice_number} · {j.client_name}
+                  </div>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    {j.service_name} · {j.client_area} ·{" "}
+                    {j.cleaner_count === 0 ? (
+                      <strong style={{ color: "#b45309" }}>No Pro assigned</strong>
+                    ) : (
+                      `${j.cleaner_count} Pro${j.cleaner_count > 1 ? "s" : ""}`
+                    )}
+                  </div>
+                </div>
+                <StatusBadge status={humanJobStatus(j.status)} />
+              </Link>
+            ))}
+          </div>
+        )}
+      </section>
     </AdminShell>
   );
 }

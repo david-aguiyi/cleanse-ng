@@ -388,4 +388,14 @@ export const settlePayoutSchema = z.object({
 });
 export type SettlePayoutInput = z.infer<typeof settlePayoutSchema>;
 
+export const updateJobSuppliesSchema = z.object({
+  actual_supplies_naira: z.coerce
+    .number()
+    .int("Enter a whole naira amount.")
+    .min(0, "Supplies cost cannot be negative.")
+    .max(5_000_000, "Supplies cost is too large."),
+  supplies_notes: z.string().trim().max(300).optional(),
+});
+export type UpdateJobSuppliesInput = z.infer<typeof updateJobSuppliesSchema>;
+
 

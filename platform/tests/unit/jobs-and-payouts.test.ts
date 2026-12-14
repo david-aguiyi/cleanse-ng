@@ -7,6 +7,8 @@ import {
   suppliesDeductionPerVisit,
   splitCleanerPool,
   computeInvoiceJobEconomics,
+  computeOrderMargin,
+  isRegularCleaningService,
   isJobActiveForCalendar,
   targetStatusForUnservedVisit,
   selectEarningsForSettlement,
@@ -21,6 +23,7 @@ import {
   markVisitServedSchema,
   cleanerBankAccountSchema,
   settlePayoutSchema,
+  updateJobSuppliesSchema,
 } from "../../src/validation/schemas";
 import {
   summarizeMonthlyPayouts,
@@ -428,5 +431,94 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
     expect(sql).toContain("'8am - 12pm'");
     expect(sql).toContain("'1pm - 5pm'");
     expect(sql).toContain("invoice_job_visits_slot_check");
+  });
+
+  it("classifies Regular vs Non-Regular cleanings, starts non-regular supplies at ₦0, and recalculates margin", () => {
+    expect(isRegularCleaningService("Residential Home Cleaning")).toBe(true);
+    expect(isRegularCleaningService("Regular Cleaning")).toBe(true);
+    expect(isRegularCleaningService("Deep Cleaning")).toBe(false);
+    expect(isRegularCleaningService("Move-in Cleaning")).toBe(false);
+    expect(isRegularCleaningService("Move-out Cleaning")).toBe(false);
+    expect(isRegularCleaningService("Post-Fumigation Cleaning")).toBe(false);
+    expect(isRegularCleaningService("Kitchen Deep Clean")).toBe(false);
+
+    // Non-regular starts at ₦0 supplies until actual cost is updated
+    expect(suppliesDeductionPerVisit(3, "cleanse", "Move-in Cleaning")).toBe(0);
+    expect(suppliesDeductionPerVisit(3, "cleanse", "Residential Home Cleaning")).toBe(1500);
+
+    const beforeActual = computeInvoiceJobEconomics({
+      totalNaira: 25000,
+      sessionsCount: 1,
+      bedrooms: 3,
+      serviceName: "Move-in Cleaning",
+    });
+    expect(beforeActual.suppliesIsFixed).toBe(false);
+    expect(beforeActual.suppliesPerVisitNaira).toBe(0);
+    expect(beforeActual.cleanerPoolPerCleanNaira).toBe(17500); // 70% of ₦25,000
+
+    // After updating actual supplies to ₦4,000 -> net base ₦21,000, 70% cleaner = ₦14,700, profit = ₦6,300 (25.2%)
+    const afterActual = computeInvoiceJobEconomics({
+      totalNaira: 25000,
+      sessionsCount: 1,
+      bedrooms: 3,
+      serviceName: "Move-in Cleaning",
+      suppliesOverridePerVisitNaira: 4000,
+    });
+    expect(afterActual.suppliesPerVisitNaira).toBe(4000);
+    expect(afterActual.netBasePerCleanNaira).toBe(21000);
+    expect(afterActual.cleanerPoolPerCleanNaira).toBe(14700);
+    expect(afterActual.planCleanseProfitNaira).toBe(6300);
+    expect(afterActual.profitMarginPct).toBe(25.2);
+
+    // Monthly contract full-contract totals + realized-to-date progress (2 of 4 served)
+    const monthlyMargin = computeOrderMargin({
+      invoiceTotalNaira: 40000,
+      pricePerCleanNaira: 10000,
+      sessionsCount: 4,
+      suppliesIsFixed: true,
+      suppliesPerVisitNaira: 1500,
+      suppliesActualTotalNaira: null,
+      cleanerPoolPerCleanNaira: 5950,
+      servedVisitsCount: 2,
+      paidEarningsNaira: 5950,
+      unpaidEarningsNaira: 5950,
+    });
+    expect(monthlyMargin.suppliesStatus).toBe("FIXED");
+    expect(monthlyMargin.suppliesTotalNaira).toBe(6000);
+    expect(monthlyMargin.cleanerPayoutNaira).toBe(23800);
+    expect(monthlyMargin.netProfitNaira).toBe(10200);
+    expect(monthlyMargin.profitMarginPct).toBe(25.5);
+    expect(monthlyMargin.realizedRevenueNaira).toBe(20000);
+    expect(monthlyMargin.realizedProfitNaira).toBe(5100);
+
+    // Locked paid cleaner payout is preserved when non-regular actual supplies are entered afterwards
+    const lockedMargin = computeOrderMargin({
+      invoiceTotalNaira: 25000,
+      pricePerCleanNaira: 25000,
+      sessionsCount: 1,
+      suppliesIsFixed: false,
+      suppliesPerVisitNaira: 4000,
+      suppliesActualTotalNaira: 4000,
+      cleanerPoolPerCleanNaira: 14700,
+      servedVisitsCount: 1,
+      paidEarningsNaira: 16450,
+      unpaidEarningsNaira: 0,
+    });
+    expect(lockedMargin.hasLockedPayoutOverride).toBe(true);
+    expect(lockedMargin.cleanerPayoutNaira).toBe(16450);
+    expect(lockedMargin.netProfitNaira).toBe(4550); // 25,000 - 4,000 - 16,450
+    expect(lockedMargin.profitMarginPct).toBe(18.2);
+
+    // Validation & migration 0019 checks
+    expect(updateJobSuppliesSchema.parse({ actual_supplies_naira: 4000, supplies_notes: "Hypo & degreaser" }))
+      .toEqual({ actual_supplies_naira: 4000, supplies_notes: "Hypo & degreaser" });
+    expect(() => updateJobSuppliesSchema.parse({ actual_supplies_naira: -500 })).toThrow();
+
+    const sql019 = fs.readFileSync(
+      path.resolve(__dirname, "../../supabase/migrations/0019_variable_supplies_and_margin.sql"),
+      "utf8"
+    );
+    expect(sql019).toContain("supplies_is_fixed");
+    expect(sql019).toContain("supplies_actual_total_naira");
   });
 });

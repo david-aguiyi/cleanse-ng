@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { JOB_STATUSES, splitCleanerPool, type JobStatus } from "@/domain/job/pricing";
+import { computeInvoiceJobEconomics, JOB_STATUSES, splitCleanerPool, type JobStatus } from "@/domain/job/pricing";
 import { humanCleanerStatus, humanJobStatus, humanVisitStatus } from "../../format";
 
 interface AssignedCleaner {
@@ -39,6 +39,14 @@ interface VisitRow {
 interface Props {
   jobId: string;
   status: JobStatus;
+  serviceName: string;
+  sessionsCount: number;
+  invoiceTotalNaira: number;
+  propertyBedrooms: number;
+  suppliesIsFixed: boolean;
+  suppliesActualTotalNaira: number | null;
+  suppliesPerVisitNaira: number;
+  suppliesNotes: string | null;
   cleanerPoolPerClean: number;
   assignedCleaners: AssignedCleaner[];
   selectableCleaners: SelectableCleaner[];
@@ -71,6 +79,14 @@ const VISIT_PILL: Record<string, string> = {
 export default function ManageInvoiceJob({
   jobId,
   status,
+  serviceName,
+  sessionsCount,
+  invoiceTotalNaira,
+  propertyBedrooms,
+  suppliesIsFixed,
+  suppliesActualTotalNaira,
+  suppliesPerVisitNaira,
+  suppliesNotes,
   cleanerPoolPerClean,
   assignedCleaners,
   selectableCleaners,
@@ -80,6 +96,14 @@ export default function ManageInvoiceJob({
   const [cleaner1, setCleaner1] = useState(assignedCleaners[0]?.cleaner_id ?? "");
   const [cleaner2, setCleaner2] = useState(assignedCleaners[1]?.cleaner_id ?? "");
   const [reason, setReason] = useState("");
+  const [suppliesAmount, setSuppliesAmount] = useState(
+    String(
+      suppliesActualTotalNaira != null
+        ? suppliesActualTotalNaira
+        : suppliesPerVisitNaira * Math.max(1, sessionsCount)
+    )
+  );
+  const [suppliesNoteInput, setSuppliesNoteInput] = useState(suppliesNotes ?? "");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -204,6 +228,47 @@ export default function ManageInvoiceJob({
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not update visit.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function saveSuppliesCost() {
+    const parsed = Math.round(Number(suppliesAmount));
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setError("Enter a valid non-negative naira amount for supplies.");
+      return;
+    }
+    setBusy("supplies");
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/v1/admin/jobs/${jobId}/supplies`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          actual_supplies_naira: parsed,
+          supplies_notes: suppliesNoteInput.trim() || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error?.message ?? "Could not update supplies cost.");
+      const d = json.data;
+      const suffix = d.locked_paid_preserved
+        ? " Paid cleaner receipts were kept locked; profit reflects actual payout."
+        : d.unpaid_earnings_recalculated > 0
+          ? ` Recalculated ${d.unpaid_earnings_recalculated} unpaid payout ${
+              d.unpaid_earnings_recalculated === 1 ? "entry" : "entries"
+            }.`
+          : "";
+      setNotice(
+        `Supplies finalized at ${naira(parsed)} · Cleaner cut: ${naira(
+          d.cleaner_pool_per_clean_naira
+        )}/clean · Net profit: ${naira(d.margin.netProfitNaira)} (${d.margin.profitMarginPct}%).${suffix}`
+      );
+      router.refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not update supplies cost.");
     } finally {
       setBusy(null);
     }
@@ -336,6 +401,97 @@ export default function ManageInvoiceJob({
           </div>
         </div>
       </div>
+
+      {!suppliesIsFixed && (() => {
+        const previewSupplies = Math.max(0, Math.round(Number(suppliesAmount) || 0));
+        const previewPerVisit = Math.round(previewSupplies / Math.max(1, sessionsCount));
+        const previewEcon = computeInvoiceJobEconomics({
+          totalNaira: invoiceTotalNaira,
+          sessionsCount,
+          bedrooms: propertyBedrooms,
+          serviceName,
+          suppliesOverridePerVisitNaira: previewPerVisit,
+        });
+        const paidTotal = visits.reduce(
+          (sum, v) => sum + v.earnings.filter((e) => Boolean(e.payout_id)).reduce((s, e) => s + e.amount_naira, 0),
+          0
+        );
+        const previewProfit =
+          paidTotal > 0
+            ? invoiceTotalNaira - previewSupplies - paidTotal
+            : invoiceTotalNaira - previewSupplies - previewEcon.planCleanerCutNaira;
+        const previewMargin =
+          invoiceTotalNaira > 0 ? Math.round((previewProfit / invoiceTotalNaira) * 1000) / 10 : 0;
+
+        return (
+          <div className="card">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
+              <div>
+                <div className="ops-section-eyebrow">Variable Supplies · {serviceName}</div>
+                <h3 style={{ margin: 0 }}>Actual Supplies Spend &amp; Margin Recalculation</h3>
+              </div>
+              <span className={`ops-status ${suppliesActualTotalNaira != null ? "tone-green" : "tone-amber"}`}>
+                {suppliesActualTotalNaira != null ? "Actual saved" : "Pending actual cost"}
+              </span>
+            </div>
+            <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>
+              Supplies for {serviceName} are not fixed (starts at ₦0). Enter the actual money spent once the
+              service is done to recalculate the 70% cleaner payout and Cleanse profit margin.
+            </p>
+            <div className="ops-inline-supply-box">
+              <div className="ops-inline-supply-grid">
+                <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
+                  <span style={{ fontWeight: 700, color: "var(--deep-purple)" }}>Actual Supplies Spent (₦)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={100}
+                    value={suppliesAmount}
+                    onChange={(e) => setSuppliesAmount(e.target.value)}
+                    placeholder="e.g. 4000"
+                  />
+                </label>
+                <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
+                  <span style={{ fontWeight: 700, color: "var(--deep-purple)" }}>Supplies Breakdown Note (optional)</span>
+                  <input
+                    type="text"
+                    value={suppliesNoteInput}
+                    onChange={(e) => setSuppliesNoteInput(e.target.value)}
+                    placeholder="e.g. Chemicals, brush, degreaser, bin bags"
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={busy !== null}
+                  onClick={saveSuppliesCost}
+                  style={{ padding: "9px 16px", fontSize: 13, borderRadius: 9 }}
+                >
+                  {busy === "supplies" ? "Recalculating…" : "Save & Recalculate"}
+                </button>
+              </div>
+              <div className="ops-inline-preview">
+                <span>
+                  Revenue: <strong>{naira(invoiceTotalNaira)}</strong>
+                </span>
+                <span>
+                  Supplies: <strong>{naira(previewSupplies)}</strong>
+                </span>
+                <span>
+                  {paidTotal > 0 ? "Paid Cleaner Payout (Locked)" : "Recalculated 70% Pool"}:{" "}
+                  <strong>{naira(paidTotal > 0 ? paidTotal : previewEcon.planCleanerCutNaira)}</strong>
+                </span>
+                <span>
+                  Cleanse Profit:{" "}
+                  <strong style={{ color: previewProfit >= 0 ? "#065f46" : "#991b1b" }}>
+                    {naira(previewProfit)} ({previewMargin}%)
+                  </strong>
+                </span>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <div className="card">
         <h3>Scheduled Visits &amp; Payout Log</h3>

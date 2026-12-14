@@ -17,11 +17,14 @@ import {
 } from "@/domain/invoice/schedule";
 import {
   computeInvoiceJobEconomics,
+  computeOrderMargin,
   isAddressUnlockedForSlot,
+  isRegularCleaningService,
   JOB_STATUSES,
   splitCleanerPool,
   targetStatusForUnservedVisit,
   type JobStatus,
+  type OrderMarginBreakdown,
   type VisitStatus,
 } from "./pricing";
 
@@ -117,6 +120,18 @@ async function validateCleanerIds(ids: string[]): Promise<void> {
   }
 }
 
+export function isMissingVariableSuppliesColumnError(
+  err: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!err) return false;
+  return (
+    err.code === "42703" ||
+    /supplies_is_fixed|supplies_actual_total_naira|supplies_finalized_at|supplies_notes/i.test(
+      err.message ?? ""
+    )
+  );
+}
+
 /**
  * Computes and writes unpaid `cleaner_visit_earnings` rows for a SERVED visit,
  * replacing any previously accrued unpaid rows for that visit. Returns the
@@ -131,6 +146,7 @@ async function creditServedVisitEarnings(
     invoice_total_naira: number;
     sessions_count: number;
     materials_by: string;
+    supplies_per_visit_naira?: number | null;
   },
   visitId: string,
   visitDate: string,
@@ -138,12 +154,18 @@ async function creditServedVisitEarnings(
 ) {
   if (attendingCleanerIds.length === 0) return [];
 
+  const isRegular = isRegularCleaningService(job.service_name);
   const econ = computeInvoiceJobEconomics({
     totalNaira: Number(job.invoice_total_naira || 0),
     sessionsCount: Number(job.sessions_count || 1),
     bedrooms: Number(job.property_bedrooms || 1),
     materialsBy: job.materials_by,
     cleanerCount: attendingCleanerIds.length,
+    serviceName: job.service_name,
+    suppliesOverridePerVisitNaira:
+      !isRegular && job.supplies_per_visit_naira != null
+        ? Number(job.supplies_per_visit_naira)
+        : undefined,
   });
 
   await db
@@ -185,11 +207,23 @@ export async function syncJobFromInvoice(
   const db = serviceClient();
   const todayIso = lagosTodayIso();
 
-  const existingRes = await db
+  let hasSuppliesCols = true;
+  let existingRes = await db
     .from("invoice_jobs")
-    .select("id, status, paused_at, ended_at, terminated_at, status_reason")
+    .select(
+      "id, status, paused_at, ended_at, terminated_at, status_reason, supplies_is_fixed, supplies_actual_total_naira, supplies_finalized_at, supplies_notes"
+    )
     .eq("invoice_id", invoice.id)
     .maybeSingle();
+
+  if (existingRes.error && isMissingVariableSuppliesColumnError(existingRes.error)) {
+    hasSuppliesCols = false;
+    existingRes = (await db
+      .from("invoice_jobs")
+      .select("id, status, paused_at, ended_at, terminated_at, status_reason")
+      .eq("invoice_id", invoice.id)
+      .maybeSingle()) as typeof existingRes;
+  }
 
   if (existingRes.error) {
     if (isMissingJobSchemaError(existingRes.error)) {
@@ -205,11 +239,17 @@ export async function syncJobFromInvoice(
     ended_at: string | null;
     terminated_at: string | null;
     status_reason: string | null;
+    supplies_is_fixed?: boolean | null;
+    supplies_actual_total_naira?: number | null;
+    supplies_finalized_at?: string | null;
+    supplies_notes?: string | null;
   } | null;
 
   const cleanerIds = uniqueCleanUuids(data.cleanerIds);
   await validateCleanerIds(cleanerIds);
 
+  const serviceName = resolveServiceName(data);
+  const suppliesIsFixed = isRegularCleaningService(serviceName);
   const nextStatus = parseStatus(data.jobStatus, existingJob?.status ?? "ACTIVE");
   const bedrooms = parsePositiveInt(data.beds, 3);
   const billing = data.billing === "oneoff" ? "oneoff" : "monthly";
@@ -217,12 +257,20 @@ export async function syncJobFromInvoice(
   const materialsBy = data.mat === "client" ? "client" : "cleanse";
   const equipmentBy = data.equip === "cleanse" ? "cleanse" : "client";
 
+  const preservedActualTotal =
+    !suppliesIsFixed && existingJob?.supplies_actual_total_naira != null
+      ? Number(existingJob.supplies_actual_total_naira)
+      : null;
+
   const econ = computeInvoiceJobEconomics({
     totalNaira: Number(invoice.total_naira || 0),
     sessionsCount,
     bedrooms,
     materialsBy,
     cleanerCount: cleanerIds.length || 1,
+    serviceName,
+    suppliesOverridePerVisitNaira:
+      preservedActualTotal != null ? Math.round(preservedActualTotal / sessionsCount) : undefined,
   });
 
   const nowIso = new Date().toISOString();
@@ -246,7 +294,7 @@ export async function syncJobFromInvoice(
     client_phone: String(data.phone ?? "").trim() || null,
     client_address: String(data.addr ?? "").trim() || null,
     client_area: String(data.area ?? "").trim() || null,
-    service_name: resolveServiceName(data),
+    service_name: serviceName,
     property_bedrooms: bedrooms,
     billing,
     frequency: billing === "monthly" ? String(data.freq ?? "").trim() || null : "One-off",
@@ -261,6 +309,18 @@ export async function syncJobFromInvoice(
     price_per_clean_naira: econ.pricePerCleanNaira,
     supplies_per_visit_naira: econ.suppliesPerVisitNaira,
     cleaner_pool_per_clean_naira: econ.cleanerPoolPerCleanNaira,
+    ...(hasSuppliesCols
+      ? {
+          supplies_is_fixed: suppliesIsFixed,
+          ...(suppliesIsFixed
+            ? {
+                supplies_actual_total_naira: null,
+                supplies_finalized_at: null,
+                supplies_notes: null,
+              }
+            : {}),
+        }
+      : {}),
     reserve_calendar: data.reserveCalendar !== false,
     paused_at: pausedAt,
     ended_at: endedAt,
@@ -354,6 +414,7 @@ export async function syncJobFromInvoice(
               invoice_total_naira: econ.invoiceTotalNaira,
               sessions_count: econ.sessionsCount,
               materials_by: materialsBy,
+              supplies_per_visit_naira: econ.suppliesPerVisitNaira,
             },
             iv.id as string,
             iv.visit_date as string,
@@ -395,6 +456,7 @@ export async function syncJobFromInvoice(
               invoice_total_naira: econ.invoiceTotalNaira,
               sessions_count: econ.sessionsCount,
               materials_by: materialsBy,
+              supplies_per_visit_naira: econ.suppliesPerVisitNaira,
             },
             cv.id,
             cv.visit_date,
@@ -661,10 +723,42 @@ export async function getInvoiceJob(jobId: string) {
   const splits = splitCleanerPool(pool, assigned.length);
   const todayIso = lagosTodayIso();
 
+  const suppliesIsFixed =
+    typeof job.supplies_is_fixed === "boolean"
+      ? job.supplies_is_fixed
+      : isRegularCleaningService(job.service_name);
+  const suppliesActualTotal =
+    job.supplies_actual_total_naira != null ? Number(job.supplies_actual_total_naira) : null;
+  const paidEarningsNaira = earningsRows
+    .filter((e) => Boolean(e.payout_id))
+    .reduce((sum, e) => sum + Number(e.amount_naira || 0), 0);
+  const unpaidEarningsNaira = earningsRows
+    .filter((e) => !e.payout_id)
+    .reduce((sum, e) => sum + Number(e.amount_naira || 0), 0);
+  const servedVisitsCount = visits.filter((v) => v.status === "SERVED").length;
+
+  const margin: OrderMarginBreakdown = computeOrderMargin({
+    invoiceTotalNaira: Number(job.invoice_total_naira || 0),
+    pricePerCleanNaira: Number(job.price_per_clean_naira || 0),
+    sessionsCount: Math.max(1, Number(job.sessions_count || 1)),
+    suppliesIsFixed,
+    suppliesPerVisitNaira: Number(job.supplies_per_visit_naira || 0),
+    suppliesActualTotalNaira: suppliesActualTotal,
+    cleanerPoolPerCleanNaira: pool,
+    servedVisitsCount,
+    paidEarningsNaira,
+    unpaidEarningsNaira,
+  });
+
   return {
     job: {
       ...job,
+      supplies_is_fixed: suppliesIsFixed,
+      supplies_actual_total_naira: suppliesActualTotal,
+      supplies_finalized_at: (job.supplies_finalized_at as string | null) ?? null,
+      supplies_notes: (job.supplies_notes as string | null) ?? null,
       plan_cleaner_cut_naira: pool * Math.max(1, Number(job.sessions_count || 1)),
+      margin,
       suggested_end: Boolean(
         job.status === "ACTIVE" &&
           job.contract_end &&
@@ -792,6 +886,7 @@ export async function updateInvoiceJobStatus(
               invoice_total_naira: Number(job.invoice_total_naira || 0),
               sessions_count: Number(job.sessions_count || 1),
               materials_by: String(job.materials_by ?? "cleanse"),
+              supplies_per_visit_naira: Number(job.supplies_per_visit_naira || 0),
             },
             v.id as string,
             v.visit_date as string,
@@ -878,6 +973,195 @@ export async function updateInvoiceJobCleaners(
 }
 
 /**
+ * Updates actual supplies cost spent on a non-regular cleaning order (Deep,
+ * Move-in/Move-out, Post-Fumigation, Custom) and recalculates the job's 70%
+ * cleaner pool, unpaid visit earnings, and Cleanse profit margin.
+ * Paid & locked earnings rows are never altered retroactively.
+ */
+export async function updateInvoiceJobSupplies(
+  jobId: string,
+  input: { actual_supplies_naira: number; supplies_notes?: string },
+  admin: AdminContext
+) {
+  if (!UUID.test(jobId)) throw new AppError("NOT_FOUND", "Job not found.");
+  const db = serviceClient();
+  const nowIso = new Date().toISOString();
+
+  const { data: job, error: jobErr } = await db
+    .from("invoice_jobs")
+    .select("*")
+    .eq("id", jobId)
+    .maybeSingle();
+
+  if (jobErr || !job) throw new AppError("NOT_FOUND", "Job not found.");
+
+  const isFixed =
+    typeof job.supplies_is_fixed === "boolean"
+      ? job.supplies_is_fixed
+      : isRegularCleaningService(job.service_name);
+
+  if (isFixed) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "Regular Cleaning supplies are fixed by bedroom tier (₦800 for 1–2BR, ₦1,500 for 3–5BR)."
+    );
+  }
+
+  const sessionsCount = Math.max(1, Number(job.sessions_count || 1));
+  const actualTotal = Math.max(0, Math.round(Number(input.actual_supplies_naira || 0)));
+  const suppliesPerVisit = Math.round(actualTotal / sessionsCount);
+  const cleanNotes = input.supplies_notes?.trim() || null;
+
+  const econ = computeInvoiceJobEconomics({
+    totalNaira: Number(job.invoice_total_naira || 0),
+    sessionsCount,
+    bedrooms: Number(job.property_bedrooms || 1),
+    materialsBy: String(job.materials_by ?? "cleanse"),
+    cleanerCount: 1,
+    serviceName: String(job.service_name ?? ""),
+    suppliesOverridePerVisitNaira: suppliesPerVisit,
+  });
+
+  // Update invoice_jobs (gracefully degrade if migration 0019 hasn't been executed yet).
+  const fullUpdate: Record<string, unknown> = {
+    supplies_is_fixed: false,
+    supplies_actual_total_naira: actualTotal,
+    supplies_finalized_at: nowIso,
+    supplies_notes: cleanNotes,
+    supplies_per_visit_naira: suppliesPerVisit,
+    cleaner_pool_per_clean_naira: econ.cleanerPoolPerCleanNaira,
+    updated_by: admin.adminId,
+    updated_at: nowIso,
+  };
+
+  let { error: updErr } = await db.from("invoice_jobs").update(fullUpdate).eq("id", jobId);
+  let migrationRequiredForMetadata = false;
+
+  if (updErr && isMissingVariableSuppliesColumnError(updErr)) {
+    migrationRequiredForMetadata = true;
+    const fallbackRes = await db
+      .from("invoice_jobs")
+      .update({
+        supplies_per_visit_naira: suppliesPerVisit,
+        cleaner_pool_per_clean_naira: econ.cleanerPoolPerCleanNaira,
+        updated_by: admin.adminId,
+        updated_at: nowIso,
+      })
+      .eq("id", jobId);
+    updErr = fallbackRes.error;
+  }
+
+  if (updErr) {
+    throw new AppError("INTERNAL_ERROR", "Could not update supplies cost.");
+  }
+
+  // Recalculate all UNPAID cleaner_visit_earnings for SERVED visits on this job.
+  const { data: visitsRaw } = await db
+    .from("invoice_job_visits")
+    .select("id, visit_date, status")
+    .eq("job_id", jobId);
+
+  const visits = (visitsRaw ?? []) as Array<{ id: string; visit_date: string; status: string }>;
+  const servedVisitIds = visits.filter((v) => v.status === "SERVED").map((v) => v.id);
+
+  let unpaidRecalculated = 0;
+  let paidEarningsNaira = 0;
+  let unpaidEarningsNaira = 0;
+  let hasLockedPaid = false;
+
+  if (servedVisitIds.length > 0) {
+    const { data: earnsRaw } = await db
+      .from("cleaner_visit_earnings")
+      .select("id, invoice_visit_id, cleaner_id, amount_naira, share_bps, payout_id")
+      .in("invoice_visit_id", servedVisitIds)
+      .order("created_at", { ascending: true });
+
+    const byVisit = new Map<string, Array<Record<string, any>>>();
+    for (const row of (earnsRaw ?? []) as Array<Record<string, any>>) {
+      const list = byVisit.get(row.invoice_visit_id) ?? [];
+      list.push(row);
+      byVisit.set(row.invoice_visit_id, list);
+    }
+
+    for (const [, vRows] of byVisit.entries()) {
+      const anyPaid = vRows.some((r) => Boolean(r.payout_id));
+      if (anyPaid) {
+        hasLockedPaid = true;
+        for (const r of vRows) {
+          const amt = Number(r.amount_naira || 0);
+          if (r.payout_id) paidEarningsNaira += amt;
+          else unpaidEarningsNaira += amt;
+        }
+        continue;
+      }
+
+      // All rows for this visit are unpaid: recalculate with the new 70% pool.
+      const splits = splitCleanerPool(econ.cleanerPoolPerCleanNaira, vRows.length);
+      for (let i = 0; i < vRows.length; i++) {
+        const r = vRows[i];
+        if (!r) continue;
+        const nextAmt = splits[i]?.amountNaira ?? econ.cleanerPoolPerCleanNaira;
+        const nextBps = splits[i]?.shareBps ?? 10000;
+        const { error: eUpdErr } = await db
+          .from("cleaner_visit_earnings")
+          .update({
+            supplies_deducted_naira: suppliesPerVisit,
+            net_pool_naira: econ.cleanerPoolPerCleanNaira,
+            share_bps: nextBps,
+            amount_naira: nextAmt,
+            updated_at: nowIso,
+          })
+          .eq("id", r.id)
+          .is("payout_id", null);
+        if (!eUpdErr) {
+          unpaidRecalculated += 1;
+          unpaidEarningsNaira += nextAmt;
+        }
+      }
+    }
+  }
+
+  const margin = computeOrderMargin({
+    invoiceTotalNaira: Number(job.invoice_total_naira || 0),
+    pricePerCleanNaira: Number(job.price_per_clean_naira || 0),
+    sessionsCount,
+    suppliesIsFixed: false,
+    suppliesPerVisitNaira: suppliesPerVisit,
+    suppliesActualTotalNaira: actualTotal,
+    cleanerPoolPerCleanNaira: econ.cleanerPoolPerCleanNaira,
+    servedVisitsCount: servedVisitIds.length,
+    paidEarningsNaira,
+    unpaidEarningsNaira,
+  });
+
+  await db.from("audit_logs").insert({
+    actor_auth_user_id: admin.authUserId,
+    action: "invoice_job.supplies_updated",
+    entity_type: "invoice_job",
+    entity_id: jobId,
+    after_data: {
+      actual_supplies_naira: actualTotal,
+      supplies_per_visit_naira: suppliesPerVisit,
+      cleaner_pool_per_clean_naira: econ.cleanerPoolPerCleanNaira,
+      unpaid_earnings_recalculated: unpaidRecalculated,
+      locked_paid_preserved: hasLockedPaid,
+      supplies_notes: cleanNotes,
+    },
+  });
+
+  return {
+    job_id: jobId,
+    actual_supplies_naira: actualTotal,
+    supplies_per_visit_naira: suppliesPerVisit,
+    cleaner_pool_per_clean_naira: econ.cleanerPoolPerCleanNaira,
+    unpaid_earnings_recalculated: unpaidRecalculated,
+    locked_paid_preserved: hasLockedPaid,
+    migration_pending: migrationRequiredForMetadata,
+    margin,
+  };
+}
+
+/**
  * Operator marks an individual visit as SERVED (accruing 70% cleaner earnings ledger rows
  * split across the attending cleaners) or reverses an UNPAID visit back to SCHEDULED/CANCELLED.
  */
@@ -944,6 +1228,7 @@ export async function markInvoiceVisitStatus(
         invoice_total_naira: Number(job.invoice_total_naira || 0),
         sessions_count: Number(job.sessions_count || 1),
         materials_by: String(job.materials_by ?? "cleanse"),
+        supplies_per_visit_naira: Number(job.supplies_per_visit_naira || 0),
       },
       visitId,
       String(visit.visit_date),

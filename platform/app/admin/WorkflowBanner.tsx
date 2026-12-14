@@ -3,15 +3,16 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-const STORAGE_KEY = "cleanse_ops_workflow_hidden";
+const STORAGE_KEY = "cleanse_ops_workflow_open";
 
 export default function WorkflowBanner() {
-  const [hidden, setHidden] = useState(false);
+  // Collapsed by default so operational metrics, supplies & profit stay above the fold.
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     try {
       if (window.localStorage.getItem(STORAGE_KEY) === "1") {
-        setHidden(true);
+        setOpen(true);
       }
     } catch {
       // ignore storage errors
@@ -19,16 +20,7 @@ export default function WorkflowBanner() {
   }, []);
 
   function hideBanner() {
-    setHidden(true);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, "1");
-    } catch {
-      // ignore
-    }
-  }
-
-  function showBanner() {
-    setHidden(false);
+    setOpen(false);
     try {
       window.localStorage.removeItem(STORAGE_KEY);
     } catch {
@@ -36,16 +28,25 @@ export default function WorkflowBanner() {
     }
   }
 
-  if (hidden) {
+  function showBanner() {
+    setOpen(true);
+    try {
+      window.localStorage.setItem(STORAGE_KEY, "1");
+    } catch {
+      // ignore
+    }
+  }
+
+  if (!open) {
     return (
-      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 14 }}>
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
         <button
           type="button"
-          className="ops-quick-btn"
+          className="ops-quick-btn is-guide"
           onClick={showBanner}
-          style={{ fontSize: 12, padding: "5px 11px" }}
+          style={{ fontSize: 12, padding: "5px 12px" }}
         >
-          Show &ldquo;How Cleanse Works&rdquo; Flow
+          Show Quick-Start Flow
         </button>
       </div>
     );

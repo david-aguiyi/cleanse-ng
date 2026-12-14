@@ -11,6 +11,8 @@ export type JobStatus = (typeof JOB_STATUSES)[number];
 export const VISIT_STATUSES = ["SCHEDULED", "SERVED", "PAUSED", "CANCELLED"] as const;
 export type VisitStatus = (typeof VISIT_STATUSES)[number];
 
+export type SuppliesStatus = "FIXED" | "PENDING" | "FINALIZED";
+
 export interface CleanerSplit {
   shareBps: number;
   amountNaira: number;
@@ -20,23 +22,65 @@ export interface JobEconomics {
   sessionsCount: number;
   invoiceTotalNaira: number;
   pricePerCleanNaira: number;
+  suppliesIsFixed: boolean;
   suppliesPerVisitNaira: number;
+  suppliesTotalNaira: number;
   netBasePerCleanNaira: number;
   cleanerPoolPerCleanNaira: number;
   planCleanerCutNaira: number;
+  cleanseProfitPerCleanNaira: number;
+  planCleanseProfitNaira: number;
+  profitMarginPct: number;
   cleanerSplits: CleanerSplit[];
+}
+
+export interface OrderMarginBreakdown {
+  revenueNaira: number;
+  suppliesTotalNaira: number;
+  cleanerPayoutNaira: number;
+  netProfitNaira: number;
+  profitMarginPct: number;
+  realizedRevenueNaira: number;
+  realizedSuppliesNaira: number;
+  realizedCleanerPayoutNaira: number;
+  realizedProfitNaira: number;
+  suppliesStatus: SuppliesStatus;
+  hasLockedPayoutOverride: boolean;
+}
+
+const REGULAR_SERVICE_NAMES = new Set([
+  "residential home cleaning",
+  "regular cleaning",
+  "regular home cleaning",
+  "regular house cleaning",
+  "routine cleaning",
+]);
+
+/**
+ * Only standard Regular/Routine home cleaning has fixed per-visit supplies tiers
+ * (₦800 for 1–2BR, ₦1,500 for 3–5+BR). Deep, Move-in/Move-out, Post-Fumigation,
+ * and custom services have variable supplies starting at ₦0 until updated.
+ */
+export function isRegularCleaningService(serviceName?: string | null): boolean {
+  const normalized = String(serviceName ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+  if (!normalized) return true;
+  return REGULAR_SERVICE_NAMES.has(normalized);
 }
 
 /**
  * Cleaning supplies cost deducted internally per visit before calculating
  * the 70% cleaner payout pool (never shown on customer invoice PDF):
- * - ₦800 per visit for 1–2 bedrooms (on every job)
- * - ₦1,500 per visit for 3–5+ bedrooms (on every job)
+ * - Regular cleaning: ₦800 per visit for 1–2 bedrooms, ₦1,500 for 3–5+ bedrooms
+ * - Non-regular cleaning: variable (starts at ₦0 until actual spend is recorded)
  */
 export function suppliesDeductionPerVisit(
   bedrooms: number,
-  _materialsBy?: string | null
+  _materialsBy?: string | null,
+  serviceName?: string | null
 ): number {
+  if (serviceName != null && !isRegularCleaningService(serviceName)) {
+    return 0;
+  }
   const br = Number.isFinite(bedrooms) && bedrooms > 0 ? Math.floor(bedrooms) : 1;
   return br <= 2 ? 800 : 1500;
 }
@@ -65,6 +109,8 @@ export function computeInvoiceJobEconomics(input: {
   bedrooms: number;
   materialsBy?: string | null;
   cleanerCount?: number;
+  serviceName?: string | null;
+  suppliesOverridePerVisitNaira?: number | null;
 }): JobEconomics {
   const sessionsCount =
     Number.isFinite(input.sessionsCount) && input.sessionsCount > 0
@@ -72,21 +118,131 @@ export function computeInvoiceJobEconomics(input: {
       : 1;
   const invoiceTotalNaira = Math.max(0, Math.round(input.totalNaira || 0));
   const pricePerCleanNaira = Math.round(invoiceTotalNaira / sessionsCount);
-  const suppliesPerVisitNaira = suppliesDeductionPerVisit(input.bedrooms, input.materialsBy);
+  const suppliesIsFixed =
+    input.serviceName != null ? isRegularCleaningService(input.serviceName) : true;
+  const hasOverride =
+    !suppliesIsFixed &&
+    input.suppliesOverridePerVisitNaira != null &&
+    Number.isFinite(input.suppliesOverridePerVisitNaira) &&
+    input.suppliesOverridePerVisitNaira >= 0;
+
+  const suppliesPerVisitNaira = hasOverride
+    ? Math.round(input.suppliesOverridePerVisitNaira as number)
+    : suppliesDeductionPerVisit(input.bedrooms, input.materialsBy, input.serviceName);
+  const suppliesTotalNaira = suppliesPerVisitNaira * sessionsCount;
   const netBasePerCleanNaira = Math.max(0, pricePerCleanNaira - suppliesPerVisitNaira);
   const cleanerPoolPerCleanNaira = Math.round((netBasePerCleanNaira * CLEANER_SHARE_BPS) / 10000);
   const planCleanerCutNaira = cleanerPoolPerCleanNaira * sessionsCount;
+  const cleanseProfitPerCleanNaira =
+    pricePerCleanNaira - suppliesPerVisitNaira - cleanerPoolPerCleanNaira;
+  const planCleanseProfitNaira = invoiceTotalNaira - suppliesTotalNaira - planCleanerCutNaira;
+  const profitMarginPct =
+    invoiceTotalNaira > 0
+      ? Math.round((planCleanseProfitNaira / invoiceTotalNaira) * 1000) / 10
+      : 0;
   const cleanerSplits = splitCleanerPool(cleanerPoolPerCleanNaira, input.cleanerCount ?? 1);
 
   return {
     sessionsCount,
     invoiceTotalNaira,
     pricePerCleanNaira,
+    suppliesIsFixed,
     suppliesPerVisitNaira,
+    suppliesTotalNaira,
     netBasePerCleanNaira,
     cleanerPoolPerCleanNaira,
     planCleanerCutNaira,
+    cleanseProfitPerCleanNaira,
+    planCleanseProfitNaira,
+    profitMarginPct,
     cleanerSplits,
+  };
+}
+
+/**
+ * Computes full-contract and realized-to-date margin breakdown for an order.
+ * If cleaner payouts have already been settled/locked while actual supplies changed
+ * afterward, preserves the locked payout amount so realized profit stays accurate.
+ */
+export function computeOrderMargin(input: {
+  invoiceTotalNaira: number;
+  pricePerCleanNaira: number;
+  sessionsCount: number;
+  suppliesIsFixed: boolean;
+  suppliesPerVisitNaira: number;
+  suppliesActualTotalNaira: number | null;
+  cleanerPoolPerCleanNaira: number;
+  servedVisitsCount: number;
+  paidEarningsNaira: number;
+  unpaidEarningsNaira: number;
+}): OrderMarginBreakdown {
+  const sessions = Math.max(1, Math.floor(input.sessionsCount || 1));
+  const revenueNaira = Math.max(0, Math.round(input.invoiceTotalNaira || 0));
+  const pricePerClean =
+    input.pricePerCleanNaira > 0
+      ? Math.round(input.pricePerCleanNaira)
+      : Math.round(revenueNaira / sessions);
+
+  const suppliesStatus: SuppliesStatus = input.suppliesIsFixed
+    ? "FIXED"
+    : input.suppliesActualTotalNaira != null
+      ? "FINALIZED"
+      : "PENDING";
+
+  const suppliesTotalNaira = input.suppliesIsFixed
+    ? Math.max(0, Math.round(input.suppliesPerVisitNaira || 0)) * sessions
+    : input.suppliesActualTotalNaira != null
+      ? Math.max(0, Math.round(input.suppliesActualTotalNaira))
+      : Math.max(0, Math.round(input.suppliesPerVisitNaira || 0)) * sessions;
+
+  const served = Math.max(0, Math.floor(input.servedVisitsCount || 0));
+  const paid = Math.max(0, Math.round(input.paidEarningsNaira || 0));
+  const unpaid = Math.max(0, Math.round(input.unpaidEarningsNaira || 0));
+  const accruedEarnings = paid + unpaid;
+  const plannedFullCleanerCut = Math.max(0, Math.round(input.cleanerPoolPerCleanNaira || 0)) * sessions;
+  const remainingUnserved = Math.max(0, sessions - served);
+  const remainingPlannedCut = Math.max(0, Math.round(input.cleanerPoolPerCleanNaira || 0)) * remainingUnserved;
+
+  // If paid earnings exist and differ from the current pool formula (e.g. actual
+  // supplies updated after cleaner was already paid), keep the actual locked payout.
+  const cleanerPayoutNaira =
+    paid > 0
+      ? accruedEarnings + remainingPlannedCut
+      : Math.max(plannedFullCleanerCut, accruedEarnings);
+
+  const hasLockedPayoutOverride =
+    paid > 0 && !input.suppliesIsFixed && input.suppliesActualTotalNaira != null;
+
+  const netProfitNaira = revenueNaira - suppliesTotalNaira - cleanerPayoutNaira;
+  const profitMarginPct =
+    revenueNaira > 0 ? Math.round((netProfitNaira / revenueNaira) * 1000) / 10 : 0;
+
+  const realizedVisits = Math.min(served, sessions);
+  const realizedRevenueNaira =
+    realizedVisits >= sessions ? revenueNaira : pricePerClean * realizedVisits;
+  const realizedSuppliesNaira =
+    realizedVisits >= sessions
+      ? suppliesTotalNaira
+      : Math.round((suppliesTotalNaira / sessions) * realizedVisits);
+  const realizedCleanerPayoutNaira =
+    accruedEarnings > 0
+      ? accruedEarnings
+      : Math.max(0, Math.round(input.cleanerPoolPerCleanNaira || 0)) * realizedVisits;
+  const realizedProfitNaira =
+    realizedRevenueNaira - realizedSuppliesNaira - realizedCleanerPayoutNaira;
+
+  return {
+    revenueNaira,
+    suppliesTotalNaira,
+    cleanerPayoutNaira,
+    netProfitNaira,
+    profitMarginPct,
+    realizedRevenueNaira,
+    realizedSuppliesNaira,
+    realizedCleanerPayoutNaira,
+    realizedProfitNaira,
+    suppliesStatus,
+    hasLockedPayoutOverride,
   };
 }
 

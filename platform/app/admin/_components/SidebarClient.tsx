@@ -14,6 +14,7 @@ export type AdminNavKey =
   | "onboardings"
   | "applicants"
   | "payouts"
+  | "economics"
   | "settings"
   | "bookings";
 
@@ -101,6 +102,15 @@ function IconWallet() {
   );
 }
 
+function IconChart() {
+  return (
+    <svg className="ops-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M3 3v18h18" />
+      <path d="m7 14 4-4 3 3 5-6" />
+    </svg>
+  );
+}
+
 function IconSettings() {
   return (
     <svg className="ops-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -172,6 +182,12 @@ export default function SidebarClient({
     {
       label: "Finance & System",
       items: [
+        {
+          key: "economics",
+          label: "Supplies & Margin",
+          href: "/admin#supplies-tracker",
+          icon: <IconChart />,
+        },
         {
           key: "payouts",
           label: "Payouts (70%)",

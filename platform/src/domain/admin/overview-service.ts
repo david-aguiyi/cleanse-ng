@@ -6,7 +6,15 @@
 import "server-only";
 import { serviceClient } from "@/db/service-client";
 import { lagosTodayIso } from "@/domain/invoice/schedule";
-import { isMissingJobSchemaError } from "@/domain/job/invoice-job-service";
+import {
+  isMissingJobSchemaError,
+  isMissingVariableSuppliesColumnError,
+} from "@/domain/job/invoice-job-service";
+import {
+  computeOrderMargin,
+  isRegularCleaningService,
+  type SuppliesStatus,
+} from "@/domain/job/pricing";
 import { summarizeMonthlyPayouts } from "@/domain/payout/payout-summary";
 
 export interface AdminNavCounts {
@@ -24,7 +32,8 @@ export interface AttentionItem {
     | "CONTRACT_ENDED"
     | "ONBOARDING_REVIEW"
     | "NEW_APPLICANT"
-    | "PAYOUT_MISSING_BANK";
+    | "PAYOUT_MISSING_BANK"
+    | "SUPPLIES_UNFINALIZED";
   tone: "red" | "amber" | "purple";
   title: string;
   detail: string;
@@ -56,8 +65,57 @@ export interface OverviewRecentJob {
   contract_end: string | null;
 }
 
+export interface OrderFinancialRow {
+  jobId: string;
+  invoiceNumber: string;
+  status: string;
+  clientName: string;
+  clientArea: string;
+  serviceName: string;
+  propertyBedrooms: number;
+  billing: string;
+  sessionsCount: number;
+  visitsServed: number;
+  visitsTotal: number;
+  cleanerNames: string[];
+  monthKey: string;
+  dateLabel: string;
+  suppliesIsFixed: boolean;
+  suppliesStatus: SuppliesStatus;
+  suppliesPerVisitNaira: number;
+  suppliesTotalNaira: number;
+  suppliesActualTotalNaira: number | null;
+  suppliesNotes: string | null;
+  revenueNaira: number;
+  pricePerCleanNaira: number;
+  cleanerPoolPerCleanNaira: number;
+  cleanerPayoutNaira: number;
+  netProfitNaira: number;
+  profitMarginPct: number;
+  realizedRevenueNaira: number;
+  realizedSuppliesNaira: number;
+  realizedCleanerPayoutNaira: number;
+  realizedProfitNaira: number;
+  paidEarningsNaira: number;
+  unpaidEarningsNaira: number;
+  hasLockedPayoutOverride: boolean;
+}
+
+export interface FinancialAggregate {
+  orderCount: number;
+  revenueNaira: number;
+  suppliesTotalNaira: number;
+  fixedSuppliesNaira: number;
+  variableSuppliesNaira: number;
+  pendingVariableCount: number;
+  cleanerPayoutNaira: number;
+  netProfitNaira: number;
+  profitMarginPct: number;
+}
+
 export interface AdminOverviewData {
   todayIso: string;
+  currentMonthKey: string;
   counts: AdminNavCounts;
   kpis: {
     todayTotal: number;
@@ -75,6 +133,11 @@ export interface AdminOverviewData {
     paidTotalAllTimeNaira: number;
     paidWorkersAllTimeCount: number;
   };
+  financialSummary: {
+    allTime: FinancialAggregate;
+    thisMonth: FinancialAggregate;
+  };
+  orderFinancials: OrderFinancialRow[];
   attention: AttentionItem[];
   todayVisits: TodayVisitItem[];
   recentJobs: OverviewRecentJob[];
@@ -142,13 +205,69 @@ export async function getAdminNavCounts(): Promise<AdminNavCounts> {
   };
 }
 
+function summarizeFinancials(rows: OrderFinancialRow[]): FinancialAggregate {
+  let revenueNaira = 0;
+  let suppliesTotalNaira = 0;
+  let fixedSuppliesNaira = 0;
+  let variableSuppliesNaira = 0;
+  let pendingVariableCount = 0;
+  let cleanerPayoutNaira = 0;
+  let netProfitNaira = 0;
+
+  for (const r of rows) {
+    revenueNaira += r.revenueNaira;
+    suppliesTotalNaira += r.suppliesTotalNaira;
+    if (r.suppliesIsFixed) fixedSuppliesNaira += r.suppliesTotalNaira;
+    else {
+      variableSuppliesNaira += r.suppliesTotalNaira;
+      if (r.suppliesStatus === "PENDING") pendingVariableCount += 1;
+    }
+    cleanerPayoutNaira += r.cleanerPayoutNaira;
+    netProfitNaira += r.netProfitNaira;
+  }
+
+  const profitMarginPct =
+    revenueNaira > 0 ? Math.round((netProfitNaira / revenueNaira) * 1000) / 10 : 0;
+
+  return {
+    orderCount: rows.length,
+    revenueNaira,
+    suppliesTotalNaira,
+    fixedSuppliesNaira,
+    variableSuppliesNaira,
+    pendingVariableCount,
+    cleanerPayoutNaira,
+    netProfitNaira,
+    profitMarginPct,
+  };
+}
+
 /** Full telemetry payload for the /admin Command Overview landing page. */
 export async function getAdminOverviewData(): Promise<AdminOverviewData> {
   const db = serviceClient();
   const todayIso = lagosTodayIso();
+  const currentMonthKey = todayIso.slice(0, 7);
+
+  const JOB_SELECT_FULL =
+    "id, invoice_number, status, client_name, client_area, service_name, property_bedrooms, billing, sessions_count, contract_start, contract_end, invoice_total_naira, price_per_clean_naira, supplies_per_visit_naira, cleaner_pool_per_clean_naira, supplies_is_fixed, supplies_actual_total_naira, supplies_finalized_at, supplies_notes, created_at, updated_at, invoice_job_cleaners(slot_order, cleaner:cleaners(id, cleaner_code, full_name))";
+  const JOB_SELECT_LEGACY =
+    "id, invoice_number, status, client_name, client_area, service_name, property_bedrooms, billing, sessions_count, contract_start, contract_end, invoice_total_naira, price_per_clean_naira, supplies_per_visit_naira, cleaner_pool_per_clean_naira, created_at, updated_at, invoice_job_cleaners(slot_order, cleaner:cleaners(id, cleaner_code, full_name))";
+
+  let jobsRes = await db
+    .from("invoice_jobs")
+    .select(JOB_SELECT_FULL)
+    .order("updated_at", { ascending: false })
+    .limit(120);
+
+  if (jobsRes.error && isMissingVariableSuppliesColumnError(jobsRes.error)) {
+    jobsRes = (await db
+      .from("invoice_jobs")
+      .select(JOB_SELECT_LEGACY)
+      .order("updated_at", { ascending: false })
+      .limit(120)) as typeof jobsRes;
+  }
 
   const [
-    jobsRes,
     visitsRes,
     activeProsRes,
     onboardingsRes,
@@ -157,13 +276,6 @@ export async function getAdminOverviewData(): Promise<AdminOverviewData> {
     banksRes,
     payoutsRes,
   ] = await Promise.all([
-    db
-      .from("invoice_jobs")
-      .select(
-        "id, invoice_number, status, client_name, client_area, service_name, contract_start, contract_end, cleaner_pool_per_clean_naira, updated_at, invoice_job_cleaners(slot_order, cleaner:cleaners(id, cleaner_code, full_name))"
-      )
-      .order("updated_at", { ascending: false })
-      .limit(80),
     db
       .from("invoice_job_visits")
       .select("id, job_id, visit_date, slot, status")
@@ -197,6 +309,50 @@ export async function getAdminOverviewData(): Promise<AdminOverviewData> {
 
   const jobs =
     jobsRes.error && isMissingJobSchemaError(jobsRes.error) ? [] : ((jobsRes.data ?? []) as Array<any>);
+
+  // Load all visits & earnings for non-PENDING orders to power Supplies & Profit Margin tracking.
+  const financialJobs = jobs.filter((j) => j.status !== "PENDING");
+  const financialJobIds = financialJobs.map((j) => j.id as string);
+  const allVisitsByJob = new Map<string, Array<{ id: string; status: string }>>();
+  const earningsByJob = new Map<string, { paid: number; unpaid: number }>();
+
+  if (financialJobIds.length > 0) {
+    const allVisitsRes = await db
+      .from("invoice_job_visits")
+      .select("id, job_id, status")
+      .in("job_id", financialJobIds);
+
+    const allVisits = (allVisitsRes.data ?? []) as Array<{ id: string; job_id: string; status: string }>;
+    const jobByVisit = new Map<string, string>();
+    for (const v of allVisits) {
+      const list = allVisitsByJob.get(v.job_id) ?? [];
+      list.push(v);
+      allVisitsByJob.set(v.job_id, list);
+      jobByVisit.set(v.id, v.job_id);
+    }
+
+    const allVisitIds = allVisits.map((v) => v.id);
+    if (allVisitIds.length > 0) {
+      const allEarnsRes = await db
+        .from("cleaner_visit_earnings")
+        .select("invoice_visit_id, amount_naira, payout_id")
+        .in("invoice_visit_id", allVisitIds);
+
+      for (const e of (allEarnsRes.data ?? []) as Array<{
+        invoice_visit_id: string;
+        amount_naira: number;
+        payout_id: string | null;
+      }>) {
+        const jid = jobByVisit.get(e.invoice_visit_id);
+        if (!jid) continue;
+        const prev = earningsByJob.get(jid) ?? { paid: 0, unpaid: 0 };
+        const amt = Number(e.amount_naira || 0);
+        if (e.payout_id) prev.paid += amt;
+        else prev.unpaid += amt;
+        earningsByJob.set(jid, prev);
+      }
+    }
+  }
 
   const jobMap = new Map<string, any>();
   const jobCleanersMap = new Map<string, Array<{ id: string; cleaner_code: string; full_name: string }>>();
@@ -378,10 +534,105 @@ export async function getAdminOverviewData(): Promise<AdminOverviewData> {
     payoutsRes.error && isMissingJobSchemaError(payoutsRes.error)
       ? []
       : ((payoutsRes.data ?? []) as Array<any>);
-  const paidSummary = summarizeMonthlyPayouts(payoutRows, todayIso.slice(0, 7));
+  const paidSummary = summarizeMonthlyPayouts(payoutRows, currentMonthKey);
+
+  // Build per-order Supplies Spend & Profit Margin ledger (excluding PENDING quotes).
+  const orderFinancials: OrderFinancialRow[] = financialJobs
+    .map((j) => {
+      const assigned = jobCleanersMap.get(j.id) ?? [];
+      const jVisits = allVisitsByJob.get(j.id) ?? [];
+      const visitsServed = jVisits.filter((v) => v.status === "SERVED").length;
+      const sessionsCount = Math.max(1, Number(j.sessions_count || 1));
+      const earn = earningsByJob.get(j.id) ?? { paid: 0, unpaid: 0 };
+      const suppliesIsFixed =
+        typeof j.supplies_is_fixed === "boolean"
+          ? j.supplies_is_fixed
+          : isRegularCleaningService(j.service_name);
+      const suppliesActualTotal =
+        j.supplies_actual_total_naira != null ? Number(j.supplies_actual_total_naira) : null;
+
+      const margin = computeOrderMargin({
+        invoiceTotalNaira: Number(j.invoice_total_naira || 0),
+        pricePerCleanNaira: Number(j.price_per_clean_naira || 0),
+        sessionsCount,
+        suppliesIsFixed,
+        suppliesPerVisitNaira: Number(j.supplies_per_visit_naira || 0),
+        suppliesActualTotalNaira: suppliesActualTotal,
+        cleanerPoolPerCleanNaira: Number(j.cleaner_pool_per_clean_naira || 0),
+        servedVisitsCount: visitsServed,
+        paidEarningsNaira: earn.paid,
+        unpaidEarningsNaira: earn.unpaid,
+      });
+
+      const dateSource = String(j.contract_start || j.created_at || todayIso);
+      const monthKey = dateSource.slice(0, 7);
+
+      return {
+        jobId: String(j.id),
+        invoiceNumber: String(j.invoice_number),
+        status: String(j.status),
+        clientName: j.client_name || "Unnamed Client",
+        clientArea: j.client_area || "Ibadan",
+        serviceName: String(j.service_name || "Residential Home Cleaning"),
+        propertyBedrooms: Math.max(1, Number(j.property_bedrooms || 1)),
+        billing: String(j.billing || "monthly"),
+        sessionsCount,
+        visitsServed,
+        visitsTotal: jVisits.length || sessionsCount,
+        cleanerNames: assigned.map((c) => c.full_name),
+        monthKey,
+        dateLabel: j.contract_start || dateSource.slice(0, 10),
+        suppliesIsFixed,
+        suppliesStatus: margin.suppliesStatus,
+        suppliesPerVisitNaira: Number(j.supplies_per_visit_naira || 0),
+        suppliesTotalNaira: margin.suppliesTotalNaira,
+        suppliesActualTotalNaira: suppliesActualTotal,
+        suppliesNotes: (j.supplies_notes as string | null) ?? null,
+        revenueNaira: margin.revenueNaira,
+        pricePerCleanNaira: Number(j.price_per_clean_naira || 0),
+        cleanerPoolPerCleanNaira: Number(j.cleaner_pool_per_clean_naira || 0),
+        cleanerPayoutNaira: margin.cleanerPayoutNaira,
+        netProfitNaira: margin.netProfitNaira,
+        profitMarginPct: margin.profitMarginPct,
+        realizedRevenueNaira: margin.realizedRevenueNaira,
+        realizedSuppliesNaira: margin.realizedSuppliesNaira,
+        realizedCleanerPayoutNaira: margin.realizedCleanerPayoutNaira,
+        realizedProfitNaira: margin.realizedProfitNaira,
+        paidEarningsNaira: earn.paid,
+        unpaidEarningsNaira: earn.unpaid,
+        hasLockedPayoutOverride: margin.hasLockedPayoutOverride,
+      };
+    })
+    .sort((a, b) =>
+      (b.invoiceNumber || "").localeCompare(a.invoiceNumber || "", undefined, {
+        numeric: true,
+        sensitivity: "base",
+      })
+    );
+
+  // Surface an attention item for Completed non-regular orders still waiting on actual supplies spend.
+  for (const row of orderFinancials) {
+    if (row.status === "ENDED" && !row.suppliesIsFixed && row.suppliesStatus === "PENDING") {
+      attention.push({
+        id: `supplies-${row.jobId}`,
+        kind: "SUPPLIES_UNFINALIZED",
+        tone: "amber",
+        title: `Enter actual supplies · ${row.invoiceNumber}`,
+        detail: `${row.clientName} (${row.serviceName}) is Completed — record actual supplies spent to finalize cleaner payout & margin.`,
+        href: `/admin#supplies-tracker`,
+        cta: "Update Supplies →",
+      });
+    }
+  }
+
+  const allTimeSummary = summarizeFinancials(orderFinancials);
+  const thisMonthSummary = summarizeFinancials(
+    orderFinancials.filter((r) => r.monthKey === currentMonthKey)
+  );
 
   return {
     todayIso,
+    currentMonthKey,
     counts: {
       jobsActionNeeded: flaggedJobIds.size,
       onboardingsPending: onboardings.length,
@@ -404,6 +655,11 @@ export async function getAdminOverviewData(): Promise<AdminOverviewData> {
       paidTotalAllTimeNaira: paidSummary.cumulative_paid_naira,
       paidWorkersAllTimeCount: paidSummary.cumulative_workers_paid_count,
     },
+    financialSummary: {
+      allTime: allTimeSummary,
+      thisMonth: thisMonthSummary,
+    },
+    orderFinancials,
     attention: attention.slice(0, 12),
     todayVisits,
     recentJobs,
