@@ -23,6 +23,14 @@ export const metadata: Metadata = {
     "Book professional residential cleaning in Ibadan. Flat pricing, vetted teams, secure Paystack checkout.",
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"),
   manifest: "/manifest.webmanifest",
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "48x48" },
+      { url: "/favicon-96.png", type: "image/png", sizes: "96x96" },
+      { url: "/favicon.svg", type: "image/svg+xml" },
+    ],
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
   appleWebApp: { capable: true, title: "Cleanse Cleaner", statusBarStyle: "black-translucent" },
 };
 
