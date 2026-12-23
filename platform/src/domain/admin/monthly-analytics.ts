@@ -137,17 +137,9 @@ export function buildMonthlyAnalytics(input: {
     ensure(key).newProsCount += 1;
   }
 
-  // Always span at least 6 months ending at currentMonthKey (up to maxMonths).
-  const minWindowStart = addMonths(endMonth, -(Math.min(6, maxMonths) - 1));
-  const maxWindowStart = addMonths(endMonth, -(maxMonths - 1));
-  const allKeys = Array.from(buckets.keys()).sort();
-  const earliestDataKey = allKeys[0] ?? endMonth;
-  const startMonth =
-    earliestDataKey < minWindowStart
-      ? earliestDataKey < maxWindowStart
-        ? maxWindowStart
-        : earliestDataKey
-      : minWindowStart;
+  // Always span the full requested window (e.g. 12 months) ending at currentMonthKey
+  // so 6M and 12M toggles always display 6 and 12 months respectively.
+  const startMonth = addMonths(endMonth, -(maxMonths - 1));
 
   const series: MonthlyAnalyticsPoint[] = [];
   let cursor = startMonth;

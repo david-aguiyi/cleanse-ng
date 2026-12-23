@@ -223,7 +223,7 @@ export default function MarketerDashboardClient({
         style={{
           padding: 22,
           marginBottom: 20,
-          background: "linear-gradient(150deg, #1a0d33 0%, #3a1d6d 100%)",
+          background: "#1A0D33",
           color: "#fff",
         }}
       >

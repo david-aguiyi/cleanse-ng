@@ -592,15 +592,9 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
       cleaners: [{ created_at: "2026-11-12T10:00:00Z" }],
     });
 
-    expect(series.length).toBe(6); // Jul 2026 -> Dec 2026
-    expect(series.map((m) => m.monthKey)).toEqual([
-      "2026-07",
-      "2026-08",
-      "2026-09",
-      "2026-10",
-      "2026-11",
-      "2026-12",
-    ]);
+    expect(series.length).toBe(12); // Jan 2026 -> Dec 2026
+    expect(series[0]?.monthKey).toBe("2026-01");
+    expect(series[series.length - 1]?.monthKey).toBe("2026-12");
 
     const oct = series.find((m) => m.monthKey === "2026-10")!;
     expect(oct.ordersCount).toBe(1);

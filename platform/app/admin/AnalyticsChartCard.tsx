@@ -28,7 +28,7 @@ function formatCompact(n: number, isCurrency: boolean): string {
   return `${sign}${prefix}${abs}`;
 }
 
-/** Builds a smooth cubic-bezier SVG path through points (inspired by Cleanse's hand-drawn swoosh). */
+/** Smooth cubic-bezier curve through points (no gradients, crisp solid stroke). */
 function buildSmoothPath(pts: Array<{ x: number; y: number }>): string {
   if (pts.length === 0) return "";
   if (pts.length === 1) return `M${pts[0]!.x.toFixed(1)},${pts[0]!.y.toFixed(1)}`;
@@ -37,9 +37,7 @@ function buildSmoothPath(pts: Array<{ x: number; y: number }>): string {
     const p0 = pts[i]!;
     const p1 = pts[i + 1]!;
     const dx = (p1.x - p0.x) * 0.42;
-    const c1x = p0.x + dx;
-    const c2x = p1.x - dx;
-    d += ` C${c1x.toFixed(1)},${p0.y.toFixed(1)} ${c2x.toFixed(1)},${p1.y.toFixed(1)} ${p1.x.toFixed(1)},${p1.y.toFixed(1)}`;
+    d += ` C${(p0.x + dx).toFixed(1)},${p0.y.toFixed(1)} ${(p1.x - dx).toFixed(1)},${p1.y.toFixed(1)} ${p1.x.toFixed(1)},${p1.y.toFixed(1)}`;
   }
   return d;
 }
@@ -105,7 +103,7 @@ export default function AnalyticsChartCard({
           primaryLabel: "Paid (Settled)",
           primaryColor: "#7CFC00",
           secondaryLabel: "Unpaid Owed",
-          secondaryColor: "#F59E0B",
+          secondaryColor: "#B5BCFF",
           values: visible.map((m) => ({
             primary: m.cleanerPaidNaira,
             secondary: m.cleanerOwedNaira,
@@ -141,13 +139,13 @@ export default function AnalyticsChartCard({
       ? seriesConfig.values.reduce((s, v) => s + (v.secondary ?? 0), 0)
       : null;
 
-  // SVG coordinate system
-  const W = 760;
-  const H = 236;
-  const padL = 56;
-  const padR = 24;
-  const padT = 22;
-  const padB = 34;
+  // SVG coordinate system with generous padding so axis labels never collide
+  const W = 780;
+  const H = 248;
+  const padL = 62;
+  const padR = 26;
+  const padT = 20;
+  const padB = 38;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 
@@ -188,13 +186,14 @@ export default function AnalyticsChartCard({
     seriesConfig.isCurrency ? formatNaira(v) : v.toLocaleString("en-NG");
 
   return (
-    <section className="ops-analytics-card" aria-label="Monthly Business Analytics">
+    <section className="ops-fin-card ops-analytics-shell" aria-label="Monthly Business Analytics">
+      {/* Crisp White Header matching Cleanse.ng Admin cards */}
       <div className="ops-analytics-head">
         <div>
-          <div className="ops-analytics-eyebrow">Data Analysis · Monthly Pulse</div>
-          <h2 className="ops-analytics-title">
+          <div className="ops-section-eyebrow">Data Analysis · Monthly Pulse</div>
+          <h2 className="ops-analytics-title-light">
             Tracking{" "}
-            <span className="ops-swoosh-word">
+            <span className="ops-swoosh-word-light">
               {seriesConfig.swooshWord}
               <svg
                 className="ops-swoosh-svg"
@@ -209,34 +208,34 @@ export default function AnalyticsChartCard({
         </div>
 
         <div className="ops-analytics-controls">
-          <div className="ops-analytics-seg" role="group" aria-label="Chart style">
+          <div className="ops-analytics-seg-light" role="group" aria-label="Chart style">
             <button
               type="button"
-              className={`ops-analytics-seg-btn ${mode === "swoosh" ? "is-active" : ""}`}
+              className={`ops-analytics-seg-btn-light ${mode === "swoosh" ? "is-active" : ""}`}
               onClick={() => setMode("swoosh")}
             >
               Swoosh
             </button>
             <button
               type="button"
-              className={`ops-analytics-seg-btn ${mode === "bars" ? "is-active" : ""}`}
+              className={`ops-analytics-seg-btn-light ${mode === "bars" ? "is-active" : ""}`}
               onClick={() => setMode("bars")}
             >
               Bars
             </button>
           </div>
 
-          <div className="ops-analytics-seg" role="group" aria-label="Month range">
+          <div className="ops-analytics-seg-light" role="group" aria-label="Month range">
             <button
               type="button"
-              className={`ops-analytics-seg-btn ${range === "6m" ? "is-active" : ""}`}
+              className={`ops-analytics-seg-btn-light ${range === "6m" ? "is-active" : ""}`}
               onClick={() => setRange("6m")}
             >
               6M
             </button>
             <button
               type="button"
-              className={`ops-analytics-seg-btn ${range === "12m" ? "is-active" : ""}`}
+              className={`ops-analytics-seg-btn-light ${range === "12m" ? "is-active" : ""}`}
               onClick={() => setRange("12m")}
             >
               12M
@@ -246,14 +245,14 @@ export default function AnalyticsChartCard({
       </div>
 
       {/* Metric switcher pills */}
-      <div className="ops-analytics-tabs" role="tablist" aria-label="Analytics metric">
+      <div className="ops-chips" role="tablist" aria-label="Analytics metric" style={{ marginTop: 14, marginBottom: 14 }}>
         {METRIC_TABS.map((tab) => (
           <button
             key={tab.key}
             type="button"
             role="tab"
             aria-selected={metric === tab.key}
-            className={`ops-analytics-tab ${metric === tab.key ? "is-active" : ""}`}
+            className={`ops-chip ${metric === tab.key ? "is-active" : ""}`}
             onClick={() => setMetric(tab.key)}
           >
             {tab.label}
@@ -261,245 +260,232 @@ export default function AnalyticsChartCard({
         ))}
       </div>
 
-      {/* Summary & Active Month Readout */}
-      <div className="ops-analytics-readout">
-        <div className="ops-analytics-readout-main">
-          <div className="ops-analytics-readout-label">
-            {range === "6m" ? "6-Month" : "12-Month"} Total · {seriesConfig.primaryLabel}
+      {/* Solid Deep Purple Chart Stage (Zero Gradients) */}
+      <div className="ops-analytics-stage">
+        <div className="ops-analytics-readout">
+          <div className="ops-analytics-readout-main">
+            <div className="ops-analytics-readout-label">
+              {range === "6m" ? "6-Month" : "12-Month"} Total · {seriesConfig.primaryLabel}
+            </div>
+            <div className="ops-analytics-readout-val">{formatMetricVal(totalPrimary)}</div>
+            {totalSecondary != null && (
+              <div className="ops-analytics-readout-sub">
+                {seriesConfig.secondaryLabel}: <strong>{formatMetricVal(totalSecondary)}</strong>
+              </div>
+            )}
           </div>
-          <div className="ops-analytics-readout-val">{formatMetricVal(totalPrimary)}</div>
-          {totalSecondary != null && (
-            <div className="ops-analytics-readout-sub">
-              {seriesConfig.secondaryLabel}: <strong>{formatMetricVal(totalSecondary)}</strong>
+
+          {activePoint && activeVals && (
+            <div className="ops-analytics-focus-pill">
+              <div className="ops-analytics-focus-month">{activePoint.label}</div>
+              <div className="ops-analytics-focus-metrics">
+                <span>
+                  <i className="ops-dot" style={{ background: seriesConfig.primaryColor }} />
+                  {seriesConfig.primaryLabel}: <strong>{formatMetricVal(activeVals.primary)}</strong>
+                </span>
+                {seriesConfig.secondaryLabel && activeVals.secondary != null && (
+                  <span>
+                    <i className="ops-dot" style={{ background: seriesConfig.secondaryColor ?? "#B5BCFF" }} />
+                    {seriesConfig.secondaryLabel}: <strong>{formatMetricVal(activeVals.secondary)}</strong>
+                  </span>
+                )}
+                <span className="ops-focus-meta">
+                  {activePoint.ordersCount} order{activePoint.ordersCount === 1 ? "" : "s"} ·{" "}
+                  {activePoint.onboardingsCount} onboarded
+                </span>
+              </div>
             </div>
           )}
         </div>
 
-        {activePoint && activeVals && (
-          <div className="ops-analytics-focus-pill">
-            <div className="ops-analytics-focus-month">{activePoint.label}</div>
-            <div className="ops-analytics-focus-metrics">
-              <span>
-                <i className="ops-dot" style={{ background: seriesConfig.primaryColor }} />
-                {seriesConfig.primaryLabel}: <strong>{formatMetricVal(activeVals.primary)}</strong>
-              </span>
-              {seriesConfig.secondaryLabel && activeVals.secondary != null && (
-                <span>
-                  <i className="ops-dot" style={{ background: seriesConfig.secondaryColor ?? "#B5BCFF" }} />
-                  {seriesConfig.secondaryLabel}: <strong>{formatMetricVal(activeVals.secondary)}</strong>
-                </span>
-              )}
-              <span className="ops-focus-meta">
-                {activePoint.ordersCount} order{activePoint.ordersCount === 1 ? "" : "s"} ·{" "}
-                {activePoint.onboardingsCount} onboarded
-              </span>
-            </div>
-          </div>
-        )}
-      </div>
+        {/* Legend */}
+        <div className="ops-analytics-legend">
+          <span>
+            <i className="ops-dot" style={{ background: "#7CFC00" }} />
+            {seriesConfig.primaryLabel}
+          </span>
+          {seriesConfig.secondaryLabel && (
+            <span>
+              <i className="ops-dot" style={{ background: "#B5BCFF" }} />
+              {seriesConfig.secondaryLabel}
+            </span>
+          )}
+        </div>
 
-      {/* Custom SVG Chart */}
-      <div className="ops-analytics-canvas">
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          className="ops-analytics-svg"
-          role="img"
-          aria-label={`${seriesConfig.title} monthly chart`}
-          onMouseLeave={() => setHoveredIdx(null)}
-        >
-          <defs>
-            <linearGradient id="cleanseGreenArea" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#7CFC00" stopOpacity="0.34" />
-              <stop offset="85%" stopColor="#7CFC00" stopOpacity="0.03" />
-              <stop offset="100%" stopColor="#7CFC00" stopOpacity="0" />
-            </linearGradient>
-            <filter id="cleanseGlow" x="-20%" y="-20%" width="140%" height="140%">
-              <feGaussianBlur stdDeviation="3" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-          </defs>
+        {/* Custom Solid Vector SVG Chart */}
+        <div className="ops-analytics-canvas">
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            className="ops-analytics-svg"
+            role="img"
+            aria-label={`${seriesConfig.title} monthly chart`}
+            onMouseLeave={() => setHoveredIdx(null)}
+          >
+            {/* Horizontal grid lines */}
+            {yTicks.map((t, idx) => (
+              <g key={idx}>
+                <line
+                  x1={padL}
+                  y1={t.y}
+                  x2={W - padR}
+                  y2={t.y}
+                  stroke={idx === 0 ? "rgba(181, 188, 255, 0.28)" : "rgba(181, 188, 255, 0.14)"}
+                  strokeDasharray={idx === 0 ? undefined : "4 4"}
+                />
+                <text
+                  x={padL - 12}
+                  y={t.y + 4}
+                  textAnchor="end"
+                  fill="#B5BCFF"
+                  fontSize="11"
+                  fontFamily="var(--font-body)"
+                >
+                  {formatCompact(t.val, seriesConfig.isCurrency)}
+                </text>
+              </g>
+            ))}
 
-          {/* Horizontal grid lines */}
-          {yTicks.map((t, idx) => (
-            <g key={idx}>
+            {/* Active month vertical guide */}
+            {visible.length > 0 && (
               <line
-                x1={padL}
-                y1={t.y}
-                x2={W - padR}
-                y2={t.y}
-                stroke="rgba(181, 188, 255, 0.14)"
-                strokeDasharray={idx === 0 ? undefined : "4 4"}
+                x1={xFor(activeIdx)}
+                y1={padT}
+                x2={xFor(activeIdx)}
+                y2={padT + plotH}
+                stroke="rgba(124, 252, 0, 0.45)"
+                strokeWidth="1.2"
+                strokeDasharray="3 3"
               />
-              <text
-                x={padL - 10}
-                y={t.y + 4}
-                textAnchor="end"
-                fill="rgba(181, 188, 255, 0.72)"
-                fontSize="11"
-                fontFamily="var(--font-body)"
-              >
-                {formatCompact(t.val, seriesConfig.isCurrency)}
-              </text>
-            </g>
-          ))}
+            )}
 
-          {/* Active month vertical guide */}
-          {activePtsGuide(visible, activeIdx, xFor, padT, plotH)}
+            {mode === "swoosh" ? (
+              <>
+                {secondaryPath && (
+                  <path
+                    d={secondaryPath}
+                    fill="none"
+                    stroke="#B5BCFF"
+                    strokeWidth="2.2"
+                    strokeDasharray="5 4"
+                    strokeLinecap="round"
+                  />
+                )}
 
-          {mode === "swoosh" ? (
-            <>
-              {/* Secondary comparison curve */}
-              {secondaryPath && (
-                <path
-                  d={secondaryPath}
-                  fill="none"
-                  stroke={seriesConfig.secondaryColor ?? "#B5BCFF"}
-                  strokeWidth="2.2"
-                  strokeDasharray="5 4"
-                  strokeLinecap="round"
-                  opacity="0.85"
-                />
-              )}
+                {areaPath && (
+                  <path d={areaPath} fill="#7CFC00" fillOpacity="0.10" />
+                )}
 
-              {/* Primary Green Swoosh area + stroke */}
-              {areaPath && <path d={areaPath} fill="url(#cleanseGreenArea)" />}
-              {primaryPath && (
-                <path
-                  d={primaryPath}
-                  fill="none"
-                  stroke="#7CFC00"
-                  strokeWidth="3.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  filter="url(#cleanseGlow)"
-                />
-              )}
+                {primaryPath && (
+                  <path
+                    d={primaryPath}
+                    fill="none"
+                    stroke="#7CFC00"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                )}
 
-              {/* Data nodes */}
-              {secondaryPts.map((pt, i) => (
-                <circle
-                  key={`sec-${i}`}
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={i === activeIdx ? 4.5 : 3}
-                  fill={seriesConfig.secondaryColor ?? "#B5BCFF"}
-                  opacity={i === activeIdx ? 1 : 0.75}
-                />
-              ))}
-              {primaryPts.map((pt, i) => (
-                <g key={`pri-${i}`}>
-                  {i === activeIdx && (
-                    <circle cx={pt.x} cy={pt.y} r="9" fill="#7CFC00" opacity="0.22" />
-                  )}
+                {secondaryPts.map((pt, i) => (
                   <circle
+                    key={`sec-${i}`}
                     cx={pt.x}
                     cy={pt.y}
-                    r={i === activeIdx ? 5.5 : 4}
-                    fill="#7CFC00"
-                    stroke="#1A0D33"
-                    strokeWidth="2"
+                    r={i === activeIdx ? 4.5 : 3}
+                    fill="#B5BCFF"
                   />
-                </g>
-              ))}
-            </>
-          ) : (
-            /* Monthly Bars Mode */
-            visible.map((m, i) => {
-              const v = seriesConfig.values[i]!;
-              const colW = Math.min(44, plotW / Math.max(1, visible.length) - 12);
-              const cx = xFor(i);
-              const hasSec = seriesConfig.secondaryLabel != null && v.secondary != null;
-              const barW = hasSec ? Math.max(8, colW * 0.44) : Math.max(12, colW * 0.68);
-              const baseY = padT + plotH;
-              const y1 = yFor(v.primary);
-              const h1 = Math.max(2, baseY - y1);
-              const y2 = hasSec ? yFor(v.secondary ?? 0) : baseY;
-              const h2 = hasSec ? Math.max(2, baseY - y2) : 0;
+                ))}
+                {primaryPts.map((pt, i) => (
+                  <g key={`pri-${i}`}>
+                    {i === activeIdx && (
+                      <circle cx={pt.x} cy={pt.y} r="9" fill="#7CFC00" opacity="0.22" />
+                    )}
+                    <circle
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={i === activeIdx ? 5.5 : 4}
+                      fill="#7CFC00"
+                      stroke="#1A0D33"
+                      strokeWidth="2"
+                    />
+                  </g>
+                ))}
+              </>
+            ) : (
+              visible.map((m, i) => {
+                const v = seriesConfig.values[i]!;
+                const colW = Math.min(44, plotW / Math.max(1, visible.length) - 10);
+                const cx = xFor(i);
+                const hasSec = seriesConfig.secondaryLabel != null && v.secondary != null;
+                const barW = hasSec ? Math.max(8, colW * 0.44) : Math.max(12, colW * 0.68);
+                const baseY = padT + plotH;
+                const y1 = yFor(v.primary);
+                const h1 = v.primary > 0 ? Math.max(4, baseY - y1) : 0;
+                const y2 = hasSec ? yFor(v.secondary ?? 0) : baseY;
+                const h2 = hasSec && (v.secondary ?? 0) > 0 ? Math.max(4, baseY - y2) : 0;
 
+                return (
+                  <g key={m.monthKey}>
+                    {hasSec && h2 > 0 && (
+                      <rect
+                        x={cx - barW - 2}
+                        y={y2}
+                        width={barW}
+                        height={h2}
+                        rx="4"
+                        fill="#B5BCFF"
+                        opacity={i === activeIdx ? 1 : 0.78}
+                      />
+                    )}
+                    {h1 > 0 && (
+                      <rect
+                        x={hasSec ? cx + 2 : cx - barW / 2}
+                        y={y1}
+                        width={barW}
+                        height={h1}
+                        rx="4"
+                        fill="#7CFC00"
+                        opacity={i === activeIdx ? 1 : 0.88}
+                      />
+                    )}
+                  </g>
+                );
+              })
+            )}
+
+            {/* X-axis month labels + invisible hover/tap columns */}
+            {visible.map((m, i) => {
+              const x = xFor(i);
+              const sliceW = visible.length > 1 ? plotW / (visible.length - 1) : plotW;
               return (
                 <g key={m.monthKey}>
-                  {hasSec && (
-                    <rect
-                      x={cx - barW - 2}
-                      y={y2}
-                      width={barW}
-                      height={h2}
-                      rx="5"
-                      fill={seriesConfig.secondaryColor ?? "#B5BCFF"}
-                      opacity={i === activeIdx ? 0.95 : 0.65}
-                    />
-                  )}
+                  <text
+                    x={x}
+                    y={H - 12}
+                    textAnchor="middle"
+                    fill={i === activeIdx ? "#7CFC00" : "#EDEDF2"}
+                    fontSize="11.5"
+                    fontWeight={i === activeIdx ? "700" : "600"}
+                    fontFamily="var(--font-header)"
+                  >
+                    {m.shortLabel}
+                  </text>
                   <rect
-                    x={hasSec ? cx + 2 : cx - barW / 2}
-                    y={y1}
-                    width={barW}
-                    height={h1}
-                    rx="5"
-                    fill="#7CFC00"
-                    opacity={i === activeIdx ? 1 : 0.85}
+                    x={x - sliceW / 2}
+                    y={padT - 8}
+                    width={sliceW}
+                    height={plotH + 38}
+                    fill="transparent"
+                    style={{ cursor: "pointer" }}
+                    onMouseEnter={() => setHoveredIdx(i)}
+                    onClick={() => setHoveredIdx(i)}
                   />
                 </g>
               );
-            })
-          )}
-
-          {/* X-axis month labels + invisible hover/tap columns */}
-          {visible.map((m, i) => {
-            const x = xFor(i);
-            const sliceW = visible.length > 1 ? plotW / (visible.length - 1) : plotW;
-            return (
-              <g key={m.monthKey}>
-                <text
-                  x={x}
-                  y={H - 10}
-                  textAnchor="middle"
-                  fill={i === activeIdx ? "#7CFC00" : "rgba(255, 255, 255, 0.72)"}
-                  fontSize="11.5"
-                  fontWeight={i === activeIdx ? "700" : "600"}
-                  fontFamily="var(--font-header)"
-                >
-                  {m.shortLabel}
-                </text>
-                <rect
-                  x={x - sliceW / 2}
-                  y={padT - 8}
-                  width={sliceW}
-                  height={plotH + 34}
-                  fill="transparent"
-                  style={{ cursor: "pointer" }}
-                  onMouseEnter={() => setHoveredIdx(i)}
-                  onClick={() => setHoveredIdx(i)}
-                />
-              </g>
-            );
-          })}
-        </svg>
+            })}
+          </svg>
+        </div>
       </div>
     </section>
-  );
-}
-
-function activePtsGuide(
-  visible: MonthlyAnalyticsPoint[],
-  activeIdx: number,
-  xFor: (idx: number) => number,
-  padT: number,
-  plotH: number
-) {
-  if (visible.length === 0) return null;
-  const x = xFor(activeIdx);
-  return (
-    <line
-      x1={x}
-      y1={padT}
-      x2={x}
-      y2={padT + plotH}
-      stroke="rgba(124, 252, 0, 0.35)"
-      strokeWidth="1.2"
-      strokeDasharray="3 3"
-    />
   );
 }
