@@ -17,6 +17,9 @@ import {
   type SuppliesStatus,
 } from "@/domain/job/pricing";
 import { summarizeMonthlyPayouts } from "@/domain/payout/payout-summary";
+import { buildMonthlyAnalytics, type MonthlyAnalyticsPoint } from "./monthly-analytics";
+
+export type { MonthlyAnalyticsPoint };
 
 export interface AdminNavCounts {
   jobsActionNeeded: number;
@@ -138,6 +141,7 @@ export interface AdminOverviewData {
     allTime: FinancialAggregate;
     thisMonth: FinancialAggregate;
   };
+  monthlyAnalytics: MonthlyAnalyticsPoint[];
   orderFinancials: OrderFinancialRow[];
   attention: AttentionItem[];
   todayVisits: TodayVisitItem[];
@@ -269,6 +273,8 @@ async function loadAdminOverviewData(): Promise<AdminOverviewData> {
     earningsRes,
     banksRes,
     payoutsRes,
+    onboardingTimelineRes,
+    cleanersTimelineRes,
   ] = await Promise.all([
     db
       .from("invoice_jobs")
@@ -298,12 +304,22 @@ async function loadAdminOverviewData(): Promise<AdminOverviewData> {
       .limit(12),
     db
       .from("cleaner_visit_earnings")
-      .select("cleaner_id, amount_naira, cleaner:cleaners(id, cleaner_code, full_name)")
+      .select("cleaner_id, earned_on, amount_naira, cleaner:cleaners(id, cleaner_code, full_name)")
       .is("payout_id", null),
     db.from("cleaner_bank_accounts").select("cleaner_id"),
     db
       .from("cleaner_payouts")
       .select("cleaner_id, period_key, cutoff_date, total_amount_naira, earning_count, settled_at"),
+    db
+      .from("cleaner_onboardings")
+      .select("created_at")
+      .order("created_at", { ascending: false })
+      .limit(400),
+    db
+      .from("cleaners")
+      .select("created_at")
+      .order("created_at", { ascending: false })
+      .limit(400),
   ]);
 
   let jobsRes = initialJobsRes;
@@ -618,6 +634,21 @@ async function loadAdminOverviewData(): Promise<AdminOverviewData> {
   const thisMonthSummary = summarizeFinancials(
     orderFinancials.filter((r) => r.monthKey === currentMonthKey)
   );
+  const monthlyAnalytics = buildMonthlyAnalytics({
+    currentMonthKey,
+    orders: orderFinancials,
+    payouts: payoutRows,
+    unpaidEarnings: !earningsRes.error && Array.isArray(earningsRes.data) ? (earningsRes.data as Array<any>) : [],
+    onboardings:
+      !onboardingTimelineRes.error && Array.isArray(onboardingTimelineRes.data)
+        ? (onboardingTimelineRes.data as Array<any>)
+        : [],
+    cleaners:
+      !cleanersTimelineRes.error && Array.isArray(cleanersTimelineRes.data)
+        ? (cleanersTimelineRes.data as Array<any>)
+        : [],
+    maxMonths: 12,
+  });
 
   return {
     todayIso,
@@ -648,6 +679,7 @@ async function loadAdminOverviewData(): Promise<AdminOverviewData> {
       allTime: allTimeSummary,
       thisMonth: thisMonthSummary,
     },
+    monthlyAnalytics,
     orderFinancials,
     attention: attention.slice(0, 12),
     todayVisits,

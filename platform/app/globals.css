@@ -1731,3 +1731,196 @@ a {
   border-radius: 10px;
   animation: opsSkelPulse 1.2s ease-in-out infinite;
 }
+
+/* Monthly Data Analysis Chart (Cleanse Deep Purple + Neon Green Swoosh) */
+.ops-analytics-card {
+  margin-top: 22px;
+  border-radius: var(--radius);
+  padding: 22px 24px 18px;
+  background: linear-gradient(155deg, #1a0d33 0%, #2a1452 62%, #3a1d6d 100%);
+  color: var(--white);
+  box-shadow: var(--shadow-card);
+  border: 1px solid rgba(181, 188, 255, 0.16);
+}
+.ops-analytics-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.ops-analytics-eyebrow {
+  font-family: var(--font-header);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--lavender);
+  margin-bottom: 4px;
+}
+.ops-analytics-title {
+  margin: 0;
+  font-family: var(--font-header);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--white);
+  line-height: 1.25;
+}
+.ops-swoosh-word {
+  position: relative;
+  display: inline-block;
+  color: var(--neon-green);
+  padding-bottom: 4px;
+}
+.ops-swoosh-svg {
+  position: absolute;
+  left: -4%;
+  bottom: -4px;
+  width: 108%;
+  height: 10px;
+  overflow: visible;
+  pointer-events: none;
+}
+.ops-swoosh-svg path {
+  fill: none;
+  stroke: #7cfc00;
+  stroke-width: 7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ops-analytics-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ops-analytics-seg {
+  display: inline-flex;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(181, 188, 255, 0.18);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+}
+.ops-analytics-seg-btn {
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.75);
+  font-family: var(--font-header);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.ops-analytics-seg-btn.is-active {
+  background: var(--neon-green);
+  color: var(--deep-purple);
+  font-weight: 700;
+}
+.ops-analytics-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.ops-analytics-tab {
+  border: 1px solid rgba(181, 188, 255, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.85);
+  font-family: var(--font-header);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 7px 13px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.ops-analytics-tab:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.ops-analytics-tab.is-active {
+  background: rgba(124, 252, 0, 0.16);
+  border-color: var(--neon-green);
+  color: var(--neon-green);
+}
+.ops-analytics-readout {
+  margin-top: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.ops-analytics-readout-label {
+  font-size: 12px;
+  color: var(--lavender);
+  font-weight: 600;
+}
+.ops-analytics-readout-val {
+  font-family: var(--font-header);
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--neon-green);
+  line-height: 1.15;
+  margin-top: 2px;
+}
+.ops-analytics-readout-sub {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.82);
+  margin-top: 2px;
+}
+.ops-analytics-focus-pill {
+  background: rgba(15, 14, 20, 0.42);
+  border: 1px solid rgba(181, 188, 255, 0.2);
+  border-radius: 12px;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ops-analytics-focus-month {
+  font-family: var(--font-header);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--neon-green);
+}
+.ops-analytics-focus-metrics {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.9);
+}
+.ops-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  margin-right: 6px;
+}
+.ops-focus-meta {
+  color: var(--lavender);
+  font-size: 12px;
+}
+.ops-analytics-canvas {
+  margin-top: 12px;
+  width: 100%;
+  overflow-x: auto;
+}
+.ops-analytics-svg {
+  width: 100%;
+  min-width: 520px;
+  height: auto;
+  display: block;
+}
+@media (max-width: 640px) {
+  .ops-analytics-card {
+    padding: 18px 16px 14px;
+  }
+  .ops-analytics-readout-val {
+    font-size: 22px;
+  }
+}

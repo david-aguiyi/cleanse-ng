@@ -5,6 +5,7 @@ import { getAdminOverviewData } from "@/domain/admin/overview-service";
 import AdminShell from "./_components/AdminShell";
 import StatusBadge from "./_components/StatusBadge";
 import WorkflowBanner from "./WorkflowBanner";
+import AnalyticsChartCard from "./AnalyticsChartCard";
 import OrderFinancialsPanel from "./OrderFinancialsPanel";
 import { humanJobStatus, humanVisitStatus, nairaAmount, shortDate } from "./format";
 
@@ -236,7 +237,10 @@ export default async function AdminOverviewPage() {
         </section>
       </div>
 
-      {/* Band 2: Supplies Spend Tracker & Profit Margin per Order */}
+      {/* Band 2: Monthly Data Analysis Chart (Green Swoosh) */}
+      <AnalyticsChartCard monthlyAnalytics={data.monthlyAnalytics} />
+
+      {/* Band 3: Supplies Spend Tracker & Profit Margin per Order */}
       <OrderFinancialsPanel
         orders={orderFinancials}
         currentMonthKey={currentMonthKey}

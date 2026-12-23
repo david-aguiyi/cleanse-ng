@@ -31,6 +31,7 @@ import {
   resolveSettlementMonthKey,
   formatMonthLabel,
 } from "../../src/domain/payout/payout-summary";
+import { buildMonthlyAnalytics } from "../../src/domain/admin/monthly-analytics";
 
 describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
   it("defaults CLEANER_PAYOUT_BPS to 7000 (70%)", () => {
@@ -568,5 +569,57 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
     );
     expect(sql019).toContain("supplies_is_fixed");
     expect(sql019).toContain("supplies_actual_total_naira");
+  });
+
+  it("builds chronological monthly analytics with zero-filled gaps across all tracked metrics", () => {
+    const series = buildMonthlyAnalytics({
+      currentMonthKey: "2026-12",
+      orders: [
+        { monthKey: "2026-10", revenueNaira: 20000, netProfitNaira: 5760, suppliesTotalNaira: 800 },
+        { monthKey: "2026-12", revenueNaira: 50000, netProfitNaira: 14548, suppliesTotalNaira: 1500 },
+        { monthKey: "2026-12", revenueNaira: 25000, netProfitNaira: 7260, suppliesTotalNaira: 800 },
+      ],
+      payouts: [
+        { settled_at: "2026-12-11T01:14:21Z", total_amount_naira: 37870 },
+        { settled_at: "2026-12-11T01:33:28Z", total_amount_naira: 16450 },
+      ],
+      unpaidEarnings: [{ earned_on: "2026-12-23", amount_naira: 8488 }],
+      onboardings: [
+        { created_at: "2026-11-10T10:00:00Z" },
+        { created_at: "2026-12-02T09:00:00Z" },
+        { created_at: "2026-12-05T12:00:00Z" },
+      ],
+      cleaners: [{ created_at: "2026-11-12T10:00:00Z" }],
+    });
+
+    expect(series.length).toBe(6); // Jul 2026 -> Dec 2026
+    expect(series.map((m) => m.monthKey)).toEqual([
+      "2026-07",
+      "2026-08",
+      "2026-09",
+      "2026-10",
+      "2026-11",
+      "2026-12",
+    ]);
+
+    const oct = series.find((m) => m.monthKey === "2026-10")!;
+    expect(oct.ordersCount).toBe(1);
+    expect(oct.revenueNaira).toBe(20000);
+    expect(oct.netProfitNaira).toBe(5760);
+    expect(oct.suppliesNaira).toBe(800);
+
+    const nov = series.find((m) => m.monthKey === "2026-11")!;
+    expect(nov.ordersCount).toBe(0);
+    expect(nov.onboardingsCount).toBe(1);
+    expect(nov.newProsCount).toBe(1);
+
+    const dec = series.find((m) => m.monthKey === "2026-12")!;
+    expect(dec.ordersCount).toBe(2);
+    expect(dec.revenueNaira).toBe(75000);
+    expect(dec.netProfitNaira).toBe(21808);
+    expect(dec.suppliesNaira).toBe(2300);
+    expect(dec.cleanerPaidNaira).toBe(54320);
+    expect(dec.cleanerOwedNaira).toBe(8488);
+    expect(dec.onboardingsCount).toBe(2);
   });
 });

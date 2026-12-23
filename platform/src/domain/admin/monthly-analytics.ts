@@ -1,0 +1,160 @@
+export interface MonthlyAnalyticsPoint {
+  monthKey: string;
+  label: string;
+  shortLabel: string;
+  ordersCount: number;
+  revenueNaira: number;
+  netProfitNaira: number;
+  suppliesNaira: number;
+  cleanerPaidNaira: number;
+  cleanerOwedNaira: number;
+  onboardingsCount: number;
+  newProsCount: number;
+}
+
+const MONTH_KEY_RE = /^(\d{4})-(\d{2})$/;
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+function toMonthKey(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  const key = s.slice(0, 7);
+  return MONTH_KEY_RE.test(key) ? key : null;
+}
+
+function formatMonthLabels(monthKey: string): { label: string; shortLabel: string } {
+  const m = MONTH_KEY_RE.exec(monthKey);
+  if (!m) return { label: monthKey, shortLabel: monthKey };
+  const year = Number(m[1]);
+  const monthIdx = Number(m[2]) - 1;
+  const short = SHORT_MONTHS[monthIdx] ?? m[2] ?? monthKey;
+  return { label: `${short} ${year}`, shortLabel: short };
+}
+
+function addMonths(monthKey: string, delta: number): string {
+  const m = MONTH_KEY_RE.exec(monthKey);
+  if (!m) return monthKey;
+  const total = Number(m[1]) * 12 + (Number(m[2]) - 1) + delta;
+  const y = Math.floor(total / 12);
+  const mo = (total % 12) + 1;
+  return `${y}-${String(mo).padStart(2, "0")}`;
+}
+
+export function buildMonthlyAnalytics(input: {
+  currentMonthKey: string;
+  orders: Array<{
+    monthKey: string;
+    revenueNaira: number;
+    netProfitNaira: number;
+    suppliesTotalNaira: number;
+  }>;
+  payouts: Array<{
+    settled_at?: string | null;
+    total_amount_naira?: number | string | null;
+  }>;
+  unpaidEarnings: Array<{
+    earned_on?: string | null;
+    amount_naira?: number | string | null;
+  }>;
+  onboardings: Array<{ created_at?: string | null }>;
+  cleaners: Array<{ created_at?: string | null }>;
+  maxMonths?: number;
+}): MonthlyAnalyticsPoint[] {
+  const maxMonths = Math.max(1, Math.min(24, input.maxMonths ?? 12));
+  const endMonth = MONTH_KEY_RE.test(input.currentMonthKey)
+    ? input.currentMonthKey
+    : new Date().toISOString().slice(0, 7);
+
+  const buckets = new Map<string, MonthlyAnalyticsPoint>();
+  const ensure = (monthKey: string): MonthlyAnalyticsPoint => {
+    let row = buckets.get(monthKey);
+    if (!row) {
+      const { label, shortLabel } = formatMonthLabels(monthKey);
+      row = {
+        monthKey,
+        label,
+        shortLabel,
+        ordersCount: 0,
+        revenueNaira: 0,
+        netProfitNaira: 0,
+        suppliesNaira: 0,
+        cleanerPaidNaira: 0,
+        cleanerOwedNaira: 0,
+        onboardingsCount: 0,
+        newProsCount: 0,
+      };
+      buckets.set(monthKey, row);
+    }
+    return row;
+  };
+
+  for (const o of input.orders) {
+    const key = toMonthKey(o.monthKey);
+    if (!key) continue;
+    const b = ensure(key);
+    b.ordersCount += 1;
+    b.revenueNaira += Math.round(o.revenueNaira || 0);
+    b.netProfitNaira += Math.round(o.netProfitNaira || 0);
+    b.suppliesNaira += Math.round(o.suppliesTotalNaira || 0);
+  }
+
+  for (const p of input.payouts) {
+    const key = toMonthKey(p.settled_at);
+    if (!key) continue;
+    const b = ensure(key);
+    b.cleanerPaidNaira += Math.max(0, Math.round(Number(p.total_amount_naira || 0)));
+  }
+
+  for (const e of input.unpaidEarnings) {
+    const key = toMonthKey(e.earned_on);
+    if (!key) continue;
+    const b = ensure(key);
+    b.cleanerOwedNaira += Math.max(0, Math.round(Number(e.amount_naira || 0)));
+  }
+
+  for (const ob of input.onboardings) {
+    const key = toMonthKey(ob.created_at);
+    if (!key) continue;
+    ensure(key).onboardingsCount += 1;
+  }
+
+  for (const c of input.cleaners) {
+    const key = toMonthKey(c.created_at);
+    if (!key) continue;
+    ensure(key).newProsCount += 1;
+  }
+
+  // Always span at least 6 months ending at currentMonthKey (up to maxMonths).
+  const minWindowStart = addMonths(endMonth, -(Math.min(6, maxMonths) - 1));
+  const maxWindowStart = addMonths(endMonth, -(maxMonths - 1));
+  const allKeys = Array.from(buckets.keys()).sort();
+  const earliestDataKey = allKeys[0] ?? endMonth;
+  const startMonth =
+    earliestDataKey < minWindowStart
+      ? earliestDataKey < maxWindowStart
+        ? maxWindowStart
+        : earliestDataKey
+      : minWindowStart;
+
+  const series: MonthlyAnalyticsPoint[] = [];
+  let cursor = startMonth;
+  for (let i = 0; i < maxMonths; i++) {
+    series.push(ensure(cursor));
+    if (cursor >= endMonth) break;
+    cursor = addMonths(cursor, 1);
+  }
+  return series;
+}
