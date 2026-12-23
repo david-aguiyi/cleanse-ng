@@ -417,4 +417,78 @@ export const updateJobSuppliesSchema = z.object({
 });
 export type UpdateJobSuppliesInput = z.infer<typeof updateJobSuppliesSchema>;
 
+// --------------------------------------------------------------------------
+// Marketers & Affiliate Tracking
+// --------------------------------------------------------------------------
+export const marketerRegisterSchema = z.object({
+  full_name: z.string().trim().min(2, "Enter your full name.").max(120),
+  username: z.string().trim().min(3).max(20),
+  phone: z.string().trim().min(7, "Enter your WhatsApp/phone number.").max(30),
+  email: z.string().trim().email("Enter a valid email address."),
+  password: z.string().min(8, "Password must be at least 8 characters.").max(100),
+  bank_name: z.string().trim().max(80).optional(),
+  bank_account_number: z
+    .string()
+    .trim()
+    .regex(/^(\d{10})?$/, "Account number must be 10 digits.")
+    .optional(),
+  bank_account_name: z.string().trim().max(120).optional(),
+});
+
+export const marketerBankUpdateSchema = z.object({
+  phone: z.string().trim().min(7).max(30).optional(),
+  bank_name: z.string().trim().min(2, "Enter bank name.").max(80),
+  bank_account_number: z
+    .string()
+    .trim()
+    .regex(/^\d{10}$/, "Account number must be 10 digits."),
+  bank_account_name: z.string().trim().min(2, "Enter account name.").max(120),
+});
+
+export const marketerManualLeadSchema = z.object({
+  client_name: z.string().trim().min(2, "Enter the client's name.").max(120),
+  client_phone: z.string().trim().min(7, "Enter the client's phone number.").max(30),
+  plan_name: z.string().trim().max(120).optional(),
+});
+
+export const referralClickSchema = z.object({
+  username: z.string().trim().min(1).max(40),
+  landing_path: z.string().trim().max(200).optional(),
+});
+
+export const adminMarketerStatusSchema = z.object({
+  marketer_id: z.string().uuid(),
+  status: z.enum(["active", "pending", "suspended"]),
+});
+
+export const adminCreateLeadSchema = z.object({
+  marketer_username: z.string().trim().max(40).nullable().optional(),
+  marketer_id: z.string().uuid().nullable().optional(),
+  client_name: z.string().trim().min(2, "Enter client name.").max(120),
+  client_phone: z.string().trim().min(7, "Enter client phone.").max(30),
+  plan_name: z.string().trim().max(120).nullable().optional(),
+  attribution_source: z
+    .enum(["link", "code", "manual_lead", "qr", "admin_assigned"])
+    .optional(),
+  booking_status: z.enum(["lead", "booked", "completed", "cancelled"]).optional(),
+  payment_status: z.enum(["unpaid", "partial_paid", "fully_paid", "refunded"]).optional(),
+  contract_value: z.coerce.number().min(0).max(50_000_000).optional(),
+  amount_paid: z.coerce.number().min(0).max(50_000_000).optional(),
+  admin_notes: z.string().trim().max(500).nullable().optional(),
+});
+
+export const adminUpdateLeadSchema = z.object({
+  marketer_id: z.string().uuid().nullable().optional(),
+  plan_name: z.string().trim().max(120).nullable().optional(),
+  booking_status: z.enum(["lead", "booked", "completed", "cancelled"]).optional(),
+  payment_status: z.enum(["unpaid", "partial_paid", "fully_paid", "refunded"]).optional(),
+  contract_value: z.coerce.number().min(0).max(50_000_000).optional(),
+  amount_paid: z.coerce.number().min(0).max(50_000_000).optional(),
+  admin_notes: z.string().trim().max(500).nullable().optional(),
+});
+
+export const adminMarkPayoutPaidSchema = z.object({
+  payout_reference: z.string().trim().max(200).default(""),
+});
+
 

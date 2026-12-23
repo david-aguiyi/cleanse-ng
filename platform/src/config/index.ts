@@ -52,3 +52,26 @@ export const featureFlags = {
   paystackEnabled: Boolean(process.env.PAYSTACK_SECRET_KEY),
   asapBookingEnabled: process.env.FEATURE_ASAP_BOOKING === "true",
 } as const;
+
+export type CommissionUnlockMode = "cash_collected" | "full_payment_only";
+export type CommissionScope = "first_month_only" | "recurring";
+export type AttributionMode = "last_touch" | "first_touch";
+
+/** Marketer & Affiliate tracking configuration (env-configurable). */
+export const marketerConfig = {
+  siteUrl:
+    process.env.NEXT_PUBLIC_SITE_URL ??
+    process.env.NEXT_PUBLIC_APP_URL ??
+    "https://cleanse.ng",
+  commissionRate: num("MARKETER_COMMISSION_RATE", 0.2),
+  commissionScope: (process.env.COMMISSION_SCOPE === "recurring"
+    ? "recurring"
+    : "first_month_only") as CommissionScope,
+  commissionUnlockMode: (process.env.COMMISSION_UNLOCK_MODE === "full_payment_only"
+    ? "full_payment_only"
+    : "cash_collected") as CommissionUnlockMode,
+  attributionMode: (process.env.MARKETER_ATTRIBUTION_MODE === "first_touch"
+    ? "first_touch"
+    : "last_touch") as AttributionMode,
+  refTtlDays: num("MARKETER_REF_TTL_DAYS", 30),
+} as const;

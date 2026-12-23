@@ -15,6 +15,7 @@ export type AdminNavKey =
   | "onboardings"
   | "applicants"
   | "payouts"
+  | "marketers"
   | "economics"
   | "settings"
   | "bookings";
@@ -204,6 +205,12 @@ export default function SidebarClient({
           icon: <IconWallet />,
           badge: counts.payoutsDuePros,
           badgeVariant: "alert",
+        },
+        {
+          key: "marketers",
+          label: "Marketers (20%)",
+          href: "/admin/marketers",
+          icon: <IconUsers />,
         },
         { key: "settings", label: "Website Settings", href: "/admin/settings", icon: <IconSettings /> },
       ],

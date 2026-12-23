@@ -54,10 +54,15 @@ export async function middleware(request: NextRequest) {
     (path === "/pro" || path.startsWith("/pro/")) &&
     path !== "/pro/login" &&
     !path.startsWith("/pro/onboard");
+  const isMarketerDashboard = path === "/marketer/dashboard" || path.startsWith("/marketer/dashboard/");
 
-  if ((isAdminArea || isProArea) && !session) {
+  if ((isAdminArea || isProArea || isMarketerDashboard) && !session) {
     const loginUrl = request.nextUrl.clone();
-    loginUrl.pathname = isProArea ? "/pro/login" : "/admin/login";
+    loginUrl.pathname = isProArea
+      ? "/pro/login"
+      : isMarketerDashboard
+        ? "/marketer/login"
+        : "/admin/login";
     loginUrl.searchParams.set("next", path);
     return NextResponse.redirect(loginUrl);
   }
@@ -66,7 +71,6 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  // Run on admin/pro/legacy-cleaner pages; skip static assets. API routes enforce their own
-  // auth via requireAdmin/requireCleaner.
-  matcher: ["/admin/:path*", "/pro/:path*", "/cleaner/:path*"],
+  // Run on admin/pro/marketer-dashboard/legacy-cleaner pages; skip static assets.
+  matcher: ["/admin/:path*", "/pro/:path*", "/marketer/dashboard/:path*", "/cleaner/:path*"],
 };

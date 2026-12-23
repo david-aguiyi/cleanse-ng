@@ -49,9 +49,96 @@ function _getWaNum() {
 var _activeWaDigits = _getWaNum();
 var _activeWaDisplay = null;
 
-function _getWaUrl(message) {
-  return 'https://wa.me/' + (_activeWaDigits || _getWaNum()) + (message ? '?text=' + encodeURIComponent(message) : '');
+var _REF_KEY = 'cleanse_ref_data';
+var _REF_TTL_DAYS = 30;
+var _REF_REGEX = /^[a-z0-9_-]{3,20}$/;
+
+function _normalizeRef(value) {
+  return String(value || '').trim().toLowerCase();
 }
+
+function _captureReferralFromUrl() {
+  try {
+    var params = new URLSearchParams(window.location.search);
+    var rawRef = _normalizeRef(params.get('ref'));
+    if (!rawRef || !_REF_REGEX.test(rawRef)) return null;
+
+    var payload = {
+      username: rawRef,
+      expiresAt: Date.now() + _REF_TTL_DAYS * 24 * 60 * 60 * 1000,
+    };
+
+    try {
+      localStorage.setItem(_REF_KEY, JSON.stringify(payload));
+    } catch (e) {
+      document.cookie = _REF_KEY + '=' + encodeURIComponent(rawRef) + '; max-age=' + (_REF_TTL_DAYS * 86400) + '; path=/; SameSite=Lax';
+    }
+
+    try {
+      fetch('/api/referrals/click', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: rawRef, landing_path: window.location.pathname || '/' }),
+        keepalive: true,
+      }).catch(function () {});
+    } catch (e) {}
+
+    return rawRef;
+  } catch (e) {
+    return null;
+  }
+}
+
+function _getStoredReferral() {
+  try {
+    var raw = localStorage.getItem(_REF_KEY);
+    if (raw) {
+      var parsed = JSON.parse(raw);
+      if (parsed && parsed.expiresAt > Date.now() && _REF_REGEX.test(parsed.username)) {
+        return parsed.username;
+      }
+      localStorage.removeItem(_REF_KEY);
+    }
+  } catch (e) {}
+
+  try {
+    var match = document.cookie.match(new RegExp('(?:^|; )' + _REF_KEY + '=([^;]*)'));
+    var cookieRef = match ? _normalizeRef(decodeURIComponent(match[1])) : null;
+    return cookieRef && _REF_REGEX.test(cookieRef) ? cookieRef : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function _appendRefToWhatsAppMessage(baseMessage, manualCode) {
+  try {
+    var inputEl = document.getElementById('booking-referral-code');
+    var inputCode = inputEl ? _normalizeRef(inputEl.value) : '';
+    var ref = _normalizeRef(manualCode) || (inputCode && _REF_REGEX.test(inputCode) ? inputCode : '') || _getStoredReferral();
+    if (!ref || !_REF_REGEX.test(ref)) return baseMessage;
+    if (/\[Ref:\s*[a-z0-9_-]+\]/i.test(baseMessage)) return baseMessage;
+    return String(baseMessage || '').trim() + ' [Ref: ' + ref + ']';
+  } catch (e) {
+    return baseMessage;
+  }
+}
+
+_captureReferralFromUrl();
+
+function _getWaUrl(message) {
+  var finalMsg = message ? _appendRefToWhatsAppMessage(message) : '';
+  return 'https://wa.me/' + (_activeWaDigits || _getWaNum()) + (finalMsg ? '?text=' + encodeURIComponent(finalMsg) : '');
+}
+
+(function _initReferralField() {
+  var refInput = document.getElementById('booking-referral-code');
+  if (!refInput) return;
+  var stored = _getStoredReferral();
+  if (stored && !refInput.value) refInput.value = stored;
+  refInput.addEventListener('input', function () {
+    _applyWaLinks();
+  });
+})();
 
 function _sanitize(str, maxLen) {
   if (!str) return '';
