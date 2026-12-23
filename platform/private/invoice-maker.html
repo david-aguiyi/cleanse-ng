@@ -193,9 +193,18 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
           <option value="TERMINATED">Terminated — Stopped early</option>
         </select>
       </label>
-      <div class="row2 sm1">
-        <label class="fld">Cleanse Pro 1 <span class="opt">(optional)</span><select id="cleaner1"></select></label>
-        <label class="fld">Cleanse Pro 2 <span class="opt">(optional)</span><select id="cleaner2"></select></label>
+      <div id="regularTeamBox">
+        <div class="row2 sm1">
+          <label class="fld">Cleanse Pro 1 <span class="opt">(optional)</span><select id="cleaner1"></select></label>
+          <label class="fld">Cleanse Pro 2 <span class="opt">(optional)</span><select id="cleaner2"></select></label>
+        </div>
+      </div>
+      <div id="customTeamBox" hidden>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0 8px">
+          <span class="fld" style="margin:0;font-weight:700">Assigned Workers &amp; Custom Pay (₦)</span>
+          <button type="button" class="ghost" id="addCustomWorker" style="padding:6px 12px;font-size:12px">+ Add Worker</button>
+        </div>
+        <div id="customTeamList" style="display:grid;gap:8px;margin-bottom:8px"></div>
       </div>
       <div class="hint" id="payoutPreview" style="margin:2px 0 8px"></div>
     </section>
@@ -794,7 +803,7 @@ const DEFAULT = () => {
     svc: 'Residential Home Cleaning', svcCustom: '', billing: 'monthly', freq: 'Once weekly', sessions: 4,
     startDate: start, endDate: calcEndDate(start, 'monthly', 'Residential Home Cleaning', 'Once weekly', 4),
     visitDays: [], visitSlot: '', scheduledVisits: [], visitsCustom: false, reserveCalendar: true,
-    cleanerIds: [], jobStatus: 'ACTIVE',
+    cleanerIds: [], cleanerTeam: [], jobStatus: 'ACTIVE',
     mat: 'cleanse', equip: 'cleanse',
     items: [{ d: 'Monthly Cleaning Service', a: 40000, auto: true }], dep: 50,
     accName: 'Cleanse Limited', bank: '', accNo: '', terms: null
@@ -1157,6 +1166,24 @@ fillSelect($('svc'), SERVICES.map(k => [k, k]).concat([['__custom', 'Other (type
 fillSelect($('freq'), FREQ.map(([k]) => [k, k]));
 const SIMPLE = ['num', 'date', 'client', 'phone', 'addr', 'area', 'beds', 'kind', 'svc', 'svcCustom', 'freq', 'sessions', 'startDate', 'endDate', 'mat', 'equip', 'jobStatus', 'dep', 'accName', 'bank', 'accNo'];
 
+function isRegularSvcState() {
+  const svcName = (S.svc === '__custom' ? S.svcCustom : S.svc) || '';
+  return !svcName || /^(residential home cleaning|regular cleaning|regular home cleaning|regular house cleaning|routine cleaning)$/i.test(svcName.trim());
+}
+
+function syncCustomTeamToState() {
+  const team = Array.isArray(S.cleanerTeam) ? S.cleanerTeam : [];
+  const seen = new Set();
+  const cleanIds = [];
+  for (const row of team) {
+    if (row && row.cleaner_id && !seen.has(row.cleaner_id)) {
+      seen.add(row.cleaner_id);
+      cleanIds.push(row.cleaner_id);
+    }
+  }
+  S.cleanerIds = cleanIds;
+}
+
 function renderTeamControls() {
   const card = $('internalTeamCard');
   if (!card) return;
@@ -1164,30 +1191,113 @@ function renderTeamControls() {
   if (!SRV) return;
 
   const list = Array.isArray(SRV.cleaners) ? SRV.cleaners : [];
-  const selected = Array.isArray(S.cleanerIds) ? S.cleanerIds.filter(Boolean).slice(0, 2) : [];
-  const c1 = selected[0] || '';
-  const c2 = selected[1] || '';
+  const isRegular = isRegularSvcState();
+  const regBox = $('regularTeamBox');
+  const custBox = $('customTeamBox');
+  if (regBox) regBox.hidden = !isRegular;
+  if (custBox) custBox.hidden = isRegular;
 
-  const populate = (el, currentVal, otherVal, placeholder) => {
-    if (!el) return;
-    el.innerHTML = '';
-    const empty = document.createElement('option');
-    empty.value = '';
-    empty.textContent = list.length ? placeholder : 'No onboarded Cleanse Pros yet';
-    el.appendChild(empty);
-    for (const c of list) {
-      const o = document.createElement('option');
-      o.value = c.id;
-      const tag = c.account_status === 'ONBOARDING' ? ' (Onboarding)' : c.account_status === 'INACTIVE' ? ' (Inactive)' : '';
-      o.textContent = c.full_name + ' · ' + c.cleaner_code + tag;
-      if (otherVal && c.id === otherVal) o.disabled = true;
-      el.appendChild(o);
+  if (isRegular) {
+    const selected = Array.isArray(S.cleanerIds) ? S.cleanerIds.filter(Boolean).slice(0, 2) : [];
+    const c1 = selected[0] || '';
+    const c2 = selected[1] || '';
+
+    const populate = (el, currentVal, otherVal, placeholder) => {
+      if (!el) return;
+      el.innerHTML = '';
+      const empty = document.createElement('option');
+      empty.value = '';
+      empty.textContent = list.length ? placeholder : 'No onboarded Cleanse Pros yet';
+      el.appendChild(empty);
+      for (const c of list) {
+        const o = document.createElement('option');
+        o.value = c.id;
+        const tag = c.account_status === 'ONBOARDING' ? ' (Onboarding)' : c.account_status === 'INACTIVE' ? ' (Inactive)' : '';
+        o.textContent = c.full_name + ' · ' + c.cleaner_code + tag;
+        if (otherVal && c.id === otherVal) o.disabled = true;
+        el.appendChild(o);
+      }
+      el.value = currentVal;
+    };
+
+    populate($('cleaner1'), c1, c2, 'Select primary Cleanse Pro');
+    populate($('cleaner2'), c2, c1, 'None (single cleaner)');
+  } else {
+    if (!Array.isArray(S.cleanerTeam) || S.cleanerTeam.length === 0) {
+      const legacyIds = Array.isArray(S.cleanerIds) ? S.cleanerIds.filter(Boolean) : [];
+      S.cleanerTeam = legacyIds.length
+        ? legacyIds.map(id => ({ cleaner_id: id, pay_naira: '' }))
+        : [{ cleaner_id: '', pay_naira: '' }];
     }
-    el.value = currentVal;
-  };
+    const custList = $('customTeamList');
+    if (custList) {
+      custList.innerHTML = '';
+      const selectedSet = new Set(S.cleanerTeam.map(r => r.cleaner_id).filter(Boolean));
+      S.cleanerTeam.forEach((member, idx) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,0.9fr) auto;gap:8px;align-items:center';
 
-  populate($('cleaner1'), c1, c2, 'Select primary Cleanse Pro');
-  populate($('cleaner2'), c2, c1, 'None (single cleaner)');
+        const sel = document.createElement('select');
+        sel.setAttribute('aria-label', 'Worker ' + (idx + 1));
+        const empty = document.createElement('option');
+        empty.value = '';
+        empty.textContent = list.length ? 'Select worker ' + (idx + 1) : 'No onboarded Cleanse Pros yet';
+        sel.appendChild(empty);
+        for (const c of list) {
+          const o = document.createElement('option');
+          o.value = c.id;
+          const tag = c.account_status === 'ONBOARDING' ? ' (Onboarding)' : c.account_status === 'INACTIVE' ? ' (Inactive)' : '';
+          o.textContent = c.full_name + ' · ' + c.cleaner_code + tag;
+          if (selectedSet.has(c.id) && c.id !== member.cleaner_id) o.disabled = true;
+          sel.appendChild(o);
+        }
+        sel.value = member.cleaner_id || '';
+        sel.addEventListener('change', () => {
+          member.cleaner_id = sel.value;
+          syncCustomTeamToState();
+          renderTeamControls();
+          changed();
+        });
+
+        const payWrap = document.createElement('div');
+        payWrap.style.cssText = 'display:flex;align-items:center;gap:4px';
+        const cur = document.createElement('span');
+        cur.textContent = '₦';
+        cur.style.cssText = 'font-weight:700;color:#625b71;font-size:13px';
+        const payIn = document.createElement('input');
+        payIn.type = 'number';
+        payIn.min = '0';
+        payIn.step = '100';
+        payIn.placeholder = 'Custom pay';
+        payIn.setAttribute('aria-label', 'Worker ' + (idx + 1) + ' pay in Naira');
+        payIn.value = member.pay_naira != null && member.pay_naira !== '' ? String(member.pay_naira) : '';
+        payIn.addEventListener('input', () => {
+          const raw = payIn.value.trim();
+          member.pay_naira = raw === '' ? null : Math.max(0, Math.round(Number(raw) || 0));
+          syncCustomTeamToState();
+          renderInternalPayoutPreview();
+          changed();
+        });
+        payWrap.append(cur, payIn);
+
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'x';
+        rm.textContent = '×';
+        rm.title = 'Remove worker';
+        rm.disabled = S.cleanerTeam.length <= 1;
+        rm.addEventListener('click', () => {
+          S.cleanerTeam.splice(idx, 1);
+          syncCustomTeamToState();
+          renderTeamControls();
+          changed();
+        });
+
+        row.append(sel, payWrap, rm);
+        custList.appendChild(row);
+      });
+    }
+  }
   renderInternalPayoutPreview();
 }
 
@@ -1198,12 +1308,29 @@ function renderInternalPayoutPreview() {
   const sessions = S.billing === 'oneoff' ? 1 : sessionsOf(S);
   const beds = Math.max(1, parseInt(S.beds, 10) || 1);
   const perClean = Math.round(total / sessions);
-  const supplies = beds <= 2 ? 800 : 1500;
-  const net = Math.max(0, perClean - supplies);
-  const pool = Math.round(net * 0.70);
-  const count = Array.isArray(S.cleanerIds) ? S.cleanerIds.filter(Boolean).length : 0;
-  const split = count >= 2 ? ' (2 pros: ' + naira(Math.round(pool / 2)) + ' + ' + naira(pool - Math.round(pool / 2)) + ' each/clean)' : ' (full 70%: ' + naira(pool) + '/clean)';
-  box.textContent = 'Pro payout preview (70% after supplies): Fee ' + naira(perClean) + ' · Supplies: -' + naira(supplies) + ' · Cleaner pool: ' + naira(pool) + '/clean' + split;
+  const isRegular = isRegularSvcState();
+
+  if (isRegular) {
+    const packs = Math.max(1, Math.ceil(sessions / 4));
+    const totalSupplies = (beds <= 2 ? 800 : 1500) * packs;
+    const supplies = Math.round(totalSupplies / sessions);
+    const net = Math.max(0, perClean - supplies);
+    const pool = Math.round(net * 0.70);
+    const count = Array.isArray(S.cleanerIds) ? S.cleanerIds.filter(Boolean).length : 0;
+    const split = count >= 2 ? ' (2 pros: ' + naira(Math.round(pool / 2)) + ' + ' + naira(pool - Math.round(pool / 2)) + ' each/clean)' : ' (full 70%: ' + naira(pool) + '/clean)';
+    box.textContent = 'Pro payout preview (70% after supplies): Fee ' + naira(perClean) + ' · Supplies: -' + naira(totalSupplies) + ' (' + naira(supplies) + '/clean) · Cleaner pool: ' + naira(pool) + '/clean' + split;
+  } else {
+    const team = (Array.isArray(S.cleanerTeam) ? S.cleanerTeam : []).filter(r => r && r.cleaner_id);
+    const hasCustom = team.some(r => r.pay_naira != null && r.pay_naira !== '' && !isNaN(Number(r.pay_naira)));
+    if (hasCustom) {
+      const workerTotal = team.reduce((sum, r) => sum + (Number(r.pay_naira) || 0), 0);
+      const estMargin = total - workerTotal;
+      box.textContent = 'Custom team payout: Fee ' + naira(total) + ' · Supplies: ₦0 (update after clean) · Worker pay: -' + naira(workerTotal) + ' across ' + team.length + ' worker' + (team.length === 1 ? '' : 's') + ' · Est. margin before supplies: ' + naira(estMargin);
+    } else {
+      const pool = Math.round(perClean * 0.70);
+      box.textContent = 'Custom team payout: Enter each worker\'s ₦ pay above (or leave blank to default to 70% = ' + naira(pool) + ' split across ' + (team.length || 1) + '). Supplies start at ₦0 and update after completion.';
+    }
+  }
 }
 
 function autoRecalcEndDate() {
@@ -1520,7 +1647,7 @@ $('f').addEventListener('input', e => {
     if (k === 'sessions') { autoRecalcEndDate(); recalcVisits(false); renderScheduleControls(); }
     if (k === 'svc' || k === 'svcCustom') {
       if (isSameDayService(S.svc, S.billing)) { S.billing = 'oneoff'; $('bill-o').checked = true; $('bill-m').checked = false; }
-      autoRecalcEndDate(); recalcVisits(false); syncVisibility(); renderScheduleControls(); refreshAutoItem();
+      autoRecalcEndDate(); recalcVisits(false); syncVisibility(); renderScheduleControls(); renderTeamControls(); refreshAutoItem();
     }
     changed();
   } else if (t.name === 'billing') {
@@ -1552,7 +1679,7 @@ $('f').addEventListener('change', e => {
       }
       if (k === 'sessions') { autoRecalcEndDate(); recalcVisits(false); }
     }
-    syncVisibility(); renderScheduleControls(); refreshAutoItem(); changed();
+    syncVisibility(); renderScheduleControls(); renderTeamControls(); refreshAutoItem(); changed();
   }
 });
 function syncCleanerSelects() {
@@ -1567,6 +1694,12 @@ function syncCleanerSelects() {
 }
 if ($('cleaner1')) $('cleaner1').addEventListener('change', syncCleanerSelects);
 if ($('cleaner2')) $('cleaner2').addEventListener('change', syncCleanerSelects);
+if ($('addCustomWorker')) $('addCustomWorker').addEventListener('click', () => {
+  if (!Array.isArray(S.cleanerTeam)) S.cleanerTeam = [];
+  S.cleanerTeam.push({ cleaner_id: '', pay_naira: '' });
+  renderTeamControls();
+  changed();
+});
 $('reserveCalendar').addEventListener('change', e => {
   S.reserveCalendar = e.target.checked;
   changed();

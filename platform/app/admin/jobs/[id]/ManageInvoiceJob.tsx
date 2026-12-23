@@ -10,6 +10,7 @@ interface AssignedCleaner {
   slot_order: number;
   cleaner_code: string;
   full_name: string;
+  custom_pay_naira?: number | null;
   per_clean_share_naira: number;
 }
 
@@ -95,6 +96,14 @@ export default function ManageInvoiceJob({
   const router = useRouter();
   const [cleaner1, setCleaner1] = useState(assignedCleaners[0]?.cleaner_id ?? "");
   const [cleaner2, setCleaner2] = useState(assignedCleaners[1]?.cleaner_id ?? "");
+  const [customTeam, setCustomTeam] = useState<Array<{ cleaner_id: string; pay: string }>>(() =>
+    assignedCleaners.length > 0
+      ? assignedCleaners.map((c) => ({
+          cleaner_id: c.cleaner_id,
+          pay: c.custom_pay_naira != null ? String(c.custom_pay_naira) : "",
+        }))
+      : [{ cleaner_id: "", pay: "" }]
+  );
   const [reason, setReason] = useState("");
   const [suppliesAmount, setSuppliesAmount] = useState(
     String(
@@ -118,7 +127,11 @@ export default function ManageInvoiceJob({
     return map;
   });
 
-  const selectedIds = [cleaner1, cleaner2].filter((x, i, a) => Boolean(x) && a.indexOf(x) === i);
+  const selectedIds = suppliesIsFixed
+    ? [cleaner1, cleaner2].filter((x, i, a) => Boolean(x) && a.indexOf(x) === i)
+    : customTeam
+        .map((m) => m.cleaner_id)
+        .filter((x, i, a) => Boolean(x) && a.indexOf(x) === i);
   const previewSplits = splitCleanerPool(cleanerPoolPerClean, selectedIds.length);
 
   async function saveCleaners() {
@@ -126,14 +139,26 @@ export default function ManageInvoiceJob({
     setError(null);
     setNotice(null);
     try {
+      const payload = suppliesIsFixed
+        ? { cleaner_ids: selectedIds }
+        : {
+            cleaner_ids: selectedIds,
+            team: customTeam
+              .filter((m) => Boolean(m.cleaner_id))
+              .map((m) => ({
+                cleaner_id: m.cleaner_id,
+                custom_pay_naira:
+                  m.pay.trim() === "" ? null : Math.max(0, Math.round(Number(m.pay) || 0)),
+              })),
+          };
       const res = await fetch(`/api/v1/admin/jobs/${jobId}/cleaners`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cleaner_ids: selectedIds }),
+        body: JSON.stringify(payload),
       });
       const json = await res.json();
       if (!json.ok) throw new Error(json.error?.message ?? "Could not save team.");
-      setNotice("Assigned Cleanse Pros updated & synced to invoice.");
+      setNotice("Assigned team & pay updated & synced to invoice.");
       setAttendance((prev) => {
         const next = { ...prev };
         for (const v of visits) if (v.status !== "SERVED") next[v.id] = selectedIds;
@@ -335,70 +360,162 @@ export default function ManageInvoiceJob({
         </div>
 
         <div className="card">
-          <h3>Assigned Cleanse Pros (up to 2)</h3>
-          <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>
-            1 Cleanse Pro earns the full 70% pool ({naira(cleanerPoolPerClean)}/clean). 2 Cleanse Pros split it
-            equally (35% each).
-          </p>
-          <div style={{ display: "grid", gap: 10 }}>
-            <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
-              <span>Primary Cleanse Pro</span>
-              <select
-                value={cleaner1}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setCleaner1(v);
-                  if (v && v === cleaner2) setCleaner2("");
-                }}
-                style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid var(--border)" }}
-              >
-                <option value="">Unassigned</option>
-                {selectableCleaners.map((c) => (
-                  <option key={c.id} value={c.id} disabled={c.id === cleaner2}>
-                    {c.full_name} · {c.cleaner_code} ({humanCleanerStatus(c.account_status).label})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
-              <span>Second Cleanse Pro (optional)</span>
-              <select
-                value={cleaner2}
-                onChange={(e) => setCleaner2(e.target.value)}
-                style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid var(--border)" }}
-              >
-                <option value="">None (single cleaner)</option>
-                {selectableCleaners.map((c) => (
-                  <option key={c.id} value={c.id} disabled={c.id === cleaner1}>
-                    {c.full_name} · {c.cleaner_code} ({humanCleanerStatus(c.account_status).label})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="muted" style={{ fontSize: 12.5 }}>
-              {selectedIds.length === 0 && "No Cleanse Pros selected yet."}
-              {selectedIds.length === 1 && `Split: 100% of 70% pool = ${naira(previewSplits[0]?.amountNaira ?? 0)} / clean`}
-              {selectedIds.length === 2 &&
-                `Split: ${naira(previewSplits[0]?.amountNaira ?? 0)} + ${naira(
-                  previewSplits[1]?.amountNaira ?? 0
-                )} per clean`}
-            </div>
-            {(cleaner1 !== (assignedCleaners.find((c) => c.slot_order === 1)?.cleaner_id ?? "") ||
-              cleaner2 !== (assignedCleaners.find((c) => c.slot_order === 2)?.cleaner_id ?? "")) && (
-              <div className="notice info" style={{ margin: 0, padding: "6px 10px", fontSize: 12 }}>
-                Unsaved team change — click <strong>Save Assigned Team</strong> below to apply.
+          {suppliesIsFixed ? (
+            <>
+              <h3>Assigned Cleanse Pros (up to 2)</h3>
+              <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>
+                1 Cleanse Pro earns the full 70% pool ({naira(cleanerPoolPerClean)}/clean). 2 Cleanse Pros split it
+                equally (35% each).
+              </p>
+              <div style={{ display: "grid", gap: 10 }}>
+                <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                  <span>Primary Cleanse Pro</span>
+                  <select
+                    value={cleaner1}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setCleaner1(v);
+                      if (v && v === cleaner2) setCleaner2("");
+                    }}
+                    style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid var(--border)" }}
+                  >
+                    <option value="">Unassigned</option>
+                    {selectableCleaners.map((c) => (
+                      <option key={c.id} value={c.id} disabled={c.id === cleaner2}>
+                        {c.full_name} · {c.cleaner_code} ({humanCleanerStatus(c.account_status).label})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                  <span>Second Cleanse Pro (optional)</span>
+                  <select
+                    value={cleaner2}
+                    onChange={(e) => setCleaner2(e.target.value)}
+                    style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid var(--border)" }}
+                  >
+                    <option value="">None (single cleaner)</option>
+                    {selectableCleaners.map((c) => (
+                      <option key={c.id} value={c.id} disabled={c.id === cleaner1}>
+                        {c.full_name} · {c.cleaner_code} ({humanCleanerStatus(c.account_status).label})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="muted" style={{ fontSize: 12.5 }}>
+                  {selectedIds.length === 0 && "No Cleanse Pros selected yet."}
+                  {selectedIds.length === 1 && `Split: 100% of 70% pool = ${naira(previewSplits[0]?.amountNaira ?? 0)} / clean`}
+                  {selectedIds.length === 2 &&
+                    `Split: ${naira(previewSplits[0]?.amountNaira ?? 0)} + ${naira(
+                      previewSplits[1]?.amountNaira ?? 0
+                    )} per clean`}
+                </div>
+                {(cleaner1 !== (assignedCleaners.find((c) => c.slot_order === 1)?.cleaner_id ?? "") ||
+                  cleaner2 !== (assignedCleaners.find((c) => c.slot_order === 2)?.cleaner_id ?? "")) && (
+                  <div className="notice info" style={{ margin: 0, padding: "6px 10px", fontSize: 12 }}>
+                    Unsaved team change — click <strong>Save Assigned Team</strong> below to apply.
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={busy !== null}
+                  onClick={saveCleaners}
+                  style={{ padding: "10px 16px" }}
+                >
+                  {busy === "cleaners" ? "Saving team…" : "Save Assigned Team"}
+                </button>
               </div>
-            )}
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={busy !== null}
-              onClick={saveCleaners}
-              style={{ padding: "10px 16px" }}
-            >
-              {busy === "cleaners" ? "Saving team…" : "Save Assigned Team"}
-            </button>
-          </div>
+            </>
+          ) : (
+            <>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
+                <h3 style={{ margin: 0 }}>Team &amp; Custom Worker Pay</h3>
+                <button
+                  type="button"
+                  className="ops-quick-btn"
+                  onClick={() => setCustomTeam((prev) => [...prev, { cleaner_id: "", pay: "" }])}
+                >
+                  + Add Worker
+                </button>
+              </div>
+              <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>
+                {serviceName} allows any number of workers with custom ₦ pay per worker (leave pay blank to fall back to 70% split).
+              </p>
+              <div style={{ display: "grid", gap: 8 }}>
+                {customTeam.map((member, idx) => {
+                  const chosenElsewhere = new Set(
+                    customTeam.filter((_, i) => i !== idx).map((m) => m.cleaner_id).filter(Boolean)
+                  );
+                  return (
+                    <div
+                      key={idx}
+                      style={{ display: "grid", gridTemplateColumns: "minmax(0,1.4fr) minmax(0,0.9fr) auto", gap: 8, alignItems: "center" }}
+                    >
+                      <select
+                        value={member.cleaner_id}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setCustomTeam((prev) => prev.map((m, i) => (i === idx ? { ...m, cleaner_id: v } : m)));
+                        }}
+                        style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid var(--border)" }}
+                      >
+                        <option value="">Select worker {idx + 1}</option>
+                        {selectableCleaners.map((c) => (
+                          <option key={c.id} value={c.id} disabled={chosenElsewhere.has(c.id)}>
+                            {c.full_name} · {c.cleaner_code} ({humanCleanerStatus(c.account_status).label})
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        min={0}
+                        step={100}
+                        value={member.pay}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setCustomTeam((prev) => prev.map((m, i) => (i === idx ? { ...m, pay: v } : m)));
+                        }}
+                        placeholder="Pay (₦)"
+                        style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid var(--border)" }}
+                      />
+                      <button
+                        type="button"
+                        className="ops-quick-btn"
+                        disabled={customTeam.length <= 1}
+                        onClick={() => setCustomTeam((prev) => prev.filter((_, i) => i !== idx))}
+                        style={{ padding: "8px 11px" }}
+                        title="Remove worker"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
+                <div className="muted" style={{ fontSize: 12.5 }}>
+                  {(() => {
+                    const active = customTeam.filter((m) => Boolean(m.cleaner_id));
+                    const hasCustom = active.some((m) => m.pay.trim() !== "");
+                    if (active.length === 0) return "No workers selected yet.";
+                    if (hasCustom) {
+                      const total = active.reduce((s, m) => s + Math.max(0, Math.round(Number(m.pay) || 0)), 0);
+                      return `Total custom worker pay: ${naira(total)} across ${active.length} worker${active.length === 1 ? "" : "s"}`;
+                    }
+                    return `70% fallback pool: ${naira(cleanerPoolPerClean)} split across ${active.length} worker${active.length === 1 ? "" : "s"}`;
+                  })()}
+                </div>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={busy !== null}
+                  onClick={saveCleaners}
+                  style={{ padding: "10px 16px" }}
+                >
+                  {busy === "cleaners" ? "Saving team & pay…" : "Save Team & Pay"}
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
 

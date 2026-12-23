@@ -5,6 +5,7 @@ import { describe, it, expect } from "vitest";
 import {
   CLEANER_SHARE_BPS,
   suppliesDeductionPerVisit,
+  fixedSuppliesTotalForPlan,
   splitCleanerPool,
   computeInvoiceJobEconomics,
   computeOrderMargin,
@@ -82,17 +83,18 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
     expect(oddSplit.reduce((sum, s) => sum + s.amountNaira, 0)).toBe(14001);
   });
 
-  it("computes Price/Clean, Supplies Deduction, 70% Cleaner Pool, and Plan Cut accurately", () => {
-    // Example: 4BR monthly plan, 4 sessions, ₦86,000 total, Cleanse provides supplies (₦1,500/visit)
+  it("computes Price/Clean, per-plan Supplies Deduction (1x for 1-4 visits, 2x for 8), 70% Cleaner Pool, and Custom Team Pay accurately", () => {
+    // 4BR monthly plan (4 visits = 1x ₦1,500 kit -> ₦375/visit), ₦81,500 total
     const eco2Pros = computeInvoiceJobEconomics({
-      totalNaira: 86000,
+      totalNaira: 81500,
       sessionsCount: 4,
       bedrooms: 4,
       materialsBy: "cleanse",
       cleanerCount: 2,
     });
-    expect(eco2Pros.pricePerCleanNaira).toBe(21500);
-    expect(eco2Pros.suppliesPerVisitNaira).toBe(1500);
+    expect(eco2Pros.pricePerCleanNaira).toBe(20375);
+    expect(eco2Pros.suppliesTotalNaira).toBe(1500);
+    expect(eco2Pros.suppliesPerVisitNaira).toBe(375);
     expect(eco2Pros.netBasePerCleanNaira).toBe(20000);
     expect(eco2Pros.cleanerPoolPerCleanNaira).toBe(14000); // 70% of ₦20,000
     expect(eco2Pros.planCleanerCutNaira).toBe(56000); // 4 × ₦14,000
@@ -101,7 +103,14 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
       { shareBps: 5000, amountNaira: 7000 },
     ]);
 
-    // Example: 2BR one-off, ₦20,800 total, Cleanse provides supplies (₦800/visit), 1 cleaner
+    // Twice-weekly 8-visit plan doubles the supplies kit (2x ₦800 = ₦1,600 for 1-2BR; 2x ₦1,500 = ₦3,000 for 3-5BR)
+    expect(fixedSuppliesTotalForPlan(1, 1)).toBe(800);
+    expect(fixedSuppliesTotalForPlan(2, 4)).toBe(800);
+    expect(fixedSuppliesTotalForPlan(2, 8)).toBe(1600);
+    expect(fixedSuppliesTotalForPlan(4, 4)).toBe(1500);
+    expect(fixedSuppliesTotalForPlan(4, 8)).toBe(3000);
+
+    // 2BR one-off regular clean, ₦20,800 total, ₦800 supplies, 1 cleaner
     const eco1Pro = computeInvoiceJobEconomics({
       totalNaira: 20800,
       sessionsCount: 1,
@@ -110,13 +119,14 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
       cleanerCount: 1,
     });
     expect(eco1Pro.pricePerCleanNaira).toBe(20800);
+    expect(eco1Pro.suppliesTotalNaira).toBe(800);
     expect(eco1Pro.suppliesPerVisitNaira).toBe(800);
     expect(eco1Pro.netBasePerCleanNaira).toBe(20000);
     expect(eco1Pro.cleanerPoolPerCleanNaira).toBe(14000);
     expect(eco1Pro.planCleanerCutNaira).toBe(14000);
     expect(eco1Pro.cleanerSplits).toEqual([{ shareBps: 10000, amountNaira: 14000 }]);
 
-    // Example: 4BR, ₦80,000 total with client materials still deducts ₦1,500 supplies per visit
+    // 4BR, 4 visits with client materials still deducts ₦1,500 kit once (₦375/visit)
     const ecoClientMat = computeInvoiceJobEconomics({
       totalNaira: 80000,
       sessionsCount: 4,
@@ -124,9 +134,42 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
       materialsBy: "client",
       cleanerCount: 1,
     });
-    expect(ecoClientMat.suppliesPerVisitNaira).toBe(1500);
-    expect(ecoClientMat.netBasePerCleanNaira).toBe(18500);
-    expect(ecoClientMat.cleanerPoolPerCleanNaira).toBe(12950); // 70% of ₦18,500
+    expect(ecoClientMat.suppliesTotalNaira).toBe(1500);
+    expect(ecoClientMat.suppliesPerVisitNaira).toBe(375);
+    expect(ecoClientMat.netBasePerCleanNaira).toBe(19625);
+    expect(ecoClientMat.cleanerPoolPerCleanNaira).toBe(13738); // 70% of ₦19,625
+
+    // Non-regular Deep Cleaning with custom team pay (e.g. 4 workers totaling ₦32,000, ignoring 70% rule)
+    const deepCustom = computeInvoiceJobEconomics({
+      totalNaira: 60000,
+      sessionsCount: 1,
+      bedrooms: 4,
+      serviceName: "Deep Cleaning",
+      cleanerCount: 4,
+      suppliesOverridePerVisitNaira: 4000,
+      customCleanerPoolPerCleanNaira: 32000,
+    });
+    expect(deepCustom.suppliesIsFixed).toBe(false);
+    expect(deepCustom.suppliesTotalNaira).toBe(4000);
+    expect(deepCustom.cleanerPoolPerCleanNaira).toBe(32000);
+    expect(deepCustom.planCleanseProfitNaira).toBe(24000);
+
+    // Non-regular schemas allow > 2 workers & custom pay
+    const parsedTeam = updateInvoiceJobCleanersSchema.parse({
+      cleaner_ids: [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+        "44444444-4444-4444-8444-444444444444",
+      ],
+      team: [
+        { cleaner_id: "11111111-1111-4111-8111-111111111111", custom_pay_naira: 10000 },
+        { cleaner_id: "22222222-2222-4222-8222-222222222222", custom_pay_naira: 8000 },
+        { cleaner_id: "33333333-3333-4333-8333-333333333333", custom_pay_naira: 7000 },
+        { cleaner_id: "44444444-4444-4444-8444-444444444444", custom_pay_naira: 7000 },
+      ],
+    });
+    expect(parsedTeam.team).toHaveLength(4);
   });
 
   it("controls calendar slot reservation and visit transitions without erasing SERVED visits", () => {
@@ -208,7 +251,12 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
     const u3 = "33333333-3333-4333-8333-333333333333";
 
     expect(updateInvoiceJobCleanersSchema.safeParse({ cleaner_ids: [u1, u2] }).success).toBe(true);
-    expect(updateInvoiceJobCleanersSchema.safeParse({ cleaner_ids: [u1, u2, u3] }).success).toBe(false);
+    expect(updateInvoiceJobCleanersSchema.safeParse({ cleaner_ids: [u1, u2, u3] }).success).toBe(true);
+    expect(
+      updateInvoiceJobCleanersSchema.safeParse({
+        cleaner_ids: Array.from({ length: 21 }, () => u1),
+      }).success
+    ).toBe(false);
 
     expect(invoiceJobStatusSchema.safeParse({ status: "TERMINATED" }).success).toBe(true);
     expect(markVisitServedSchema.safeParse({ action: "SERVED", cleaner_ids: [u1] }).success).toBe(true);

@@ -327,7 +327,16 @@ export const invoiceSaveSchema = z.object({
         )
         .max(62)
         .optional(),
-      cleanerIds: z.array(z.string().uuid()).max(2).optional(),
+      cleanerIds: z.array(z.string().uuid()).max(20).optional(),
+      cleanerTeam: z
+        .array(
+          z.object({
+            cleaner_id: z.string().uuid(),
+            pay_naira: z.coerce.number().int().min(0).max(5_000_000).nullable().optional(),
+          })
+        )
+        .max(20)
+        .optional(),
       jobStatus: z.enum(["PENDING", "ACTIVE", "PAUSED", "ENDED", "TERMINATED"]).optional(),
       items: z
         .array(z.object({ d: z.string().max(300).optional(), a: z.union([z.number(), z.string().max(40)]).optional() }).passthrough())
@@ -359,13 +368,23 @@ export const invoiceJobStatusSchema = z.object({
 export type InvoiceJobStatusInput = z.infer<typeof invoiceJobStatusSchema>;
 
 export const updateInvoiceJobCleanersSchema = z.object({
-  cleaner_ids: z.array(z.string().uuid()).max(2),
+  cleaner_ids: z.array(z.string().uuid()).max(20),
+  team: z
+    .array(
+      z.object({
+        cleaner_id: z.string().uuid(),
+        custom_pay_naira: z.coerce.number().int().min(0).max(5_000_000).nullable().optional(),
+      })
+    )
+    .max(20)
+    .optional(),
 });
 export type UpdateInvoiceJobCleanersInput = z.infer<typeof updateInvoiceJobCleanersSchema>;
 
 export const markVisitServedSchema = z.object({
   action: z.enum(["SERVED", "UNSERVED", "CANCELLED", "SCHEDULED"]),
-  cleaner_ids: z.array(z.string().uuid()).max(2).optional(),
+  cleaner_ids: z.array(z.string().uuid()).max(20).optional(),
+  cleaner_pays: z.record(z.string().uuid(), z.coerce.number().int().min(0).max(5_000_000)).optional(),
   notes: z.string().trim().max(300).optional(),
 });
 export type MarkVisitServedInput = z.infer<typeof markVisitServedSchema>;

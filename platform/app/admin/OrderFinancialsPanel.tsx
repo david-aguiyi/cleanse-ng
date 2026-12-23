@@ -350,7 +350,9 @@ export default function OrderFinancialsPanel({
                         </div>
                         {row.sessionsCount > 1 && (
                           <div className="muted" style={{ fontSize: 11.5 }}>
-                            {nairaAmount(row.suppliesPerVisitNaira)} / visit
+                            {row.suppliesIsFixed
+                              ? `${Math.max(1, Math.ceil(row.sessionsCount / 4))}× kit (${nairaAmount(row.suppliesPerVisitNaira)}/visit)`
+                              : `${nairaAmount(row.suppliesPerVisitNaira)} / visit`}
                           </div>
                         )}
                       </td>

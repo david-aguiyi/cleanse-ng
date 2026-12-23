@@ -68,21 +68,42 @@ export function isRegularCleaningService(serviceName?: string | null): boolean {
 }
 
 /**
- * Cleaning supplies cost deducted internally per visit before calculating
- * the 70% cleaner payout pool (never shown on customer invoice PDF):
- * - Regular cleaning: ₦800 per visit for 1–2 bedrooms, ₦1,500 for 3–5+ bedrooms
+ * Cleaning supplies base kit cost by bedroom tier:
+ * - Regular cleaning: ₦800 per 4-visit cycle (1–2 bedrooms), ₦1,500 (3–5+ bedrooms)
+ *   (So 1–4 visits = 1× kit, 5–8 visits = 2× kit / doubles for 8 visits.)
  * - Non-regular cleaning: variable (starts at ₦0 until actual spend is recorded)
  */
 export function suppliesDeductionPerVisit(
   bedrooms: number,
   _materialsBy?: string | null,
+  serviceName?: string | null,
+  sessionsCount = 1
+): number {
+  const total = fixedSuppliesTotalForPlan(bedrooms, sessionsCount, serviceName);
+  if (total <= 0) return 0;
+  const sessions =
+    Number.isFinite(sessionsCount) && sessionsCount > 0 ? Math.floor(sessionsCount) : 1;
+  return Math.round(total / sessions);
+}
+
+/**
+ * Total fixed supplies cost for a regular cleaning plan:
+ * 1× tier (₦800 / ₦1,500) for 1–4 visits, doubling (2×) for 5–8 visits (twice weekly).
+ */
+export function fixedSuppliesTotalForPlan(
+  bedrooms: number,
+  sessionsCount = 1,
   serviceName?: string | null
 ): number {
   if (serviceName != null && !isRegularCleaningService(serviceName)) {
     return 0;
   }
   const br = Number.isFinite(bedrooms) && bedrooms > 0 ? Math.floor(bedrooms) : 1;
-  return br <= 2 ? 800 : 1500;
+  const baseTier = br <= 2 ? 800 : 1500;
+  const sessions =
+    Number.isFinite(sessionsCount) && sessionsCount > 0 ? Math.floor(sessionsCount) : 1;
+  const packs = Math.max(1, Math.ceil(sessions / 4));
+  return baseTier * packs;
 }
 
 /**
@@ -111,6 +132,7 @@ export function computeInvoiceJobEconomics(input: {
   cleanerCount?: number;
   serviceName?: string | null;
   suppliesOverridePerVisitNaira?: number | null;
+  customCleanerPoolPerCleanNaira?: number | null;
 }): JobEconomics {
   const sessionsCount =
     Number.isFinite(input.sessionsCount) && input.sessionsCount > 0
@@ -128,10 +150,19 @@ export function computeInvoiceJobEconomics(input: {
 
   const suppliesPerVisitNaira = hasOverride
     ? Math.round(input.suppliesOverridePerVisitNaira as number)
-    : suppliesDeductionPerVisit(input.bedrooms, input.materialsBy, input.serviceName);
-  const suppliesTotalNaira = suppliesPerVisitNaira * sessionsCount;
+    : suppliesDeductionPerVisit(input.bedrooms, input.materialsBy, input.serviceName, sessionsCount);
+  const suppliesTotalNaira = hasOverride
+    ? suppliesPerVisitNaira * sessionsCount
+    : fixedSuppliesTotalForPlan(input.bedrooms, sessionsCount, input.serviceName);
   const netBasePerCleanNaira = Math.max(0, pricePerCleanNaira - suppliesPerVisitNaira);
-  const cleanerPoolPerCleanNaira = Math.round((netBasePerCleanNaira * CLEANER_SHARE_BPS) / 10000);
+  const hasCustomPool =
+    !suppliesIsFixed &&
+    input.customCleanerPoolPerCleanNaira != null &&
+    Number.isFinite(input.customCleanerPoolPerCleanNaira) &&
+    input.customCleanerPoolPerCleanNaira >= 0;
+  const cleanerPoolPerCleanNaira = hasCustomPool
+    ? Math.round(input.customCleanerPoolPerCleanNaira as number)
+    : Math.round((netBasePerCleanNaira * CLEANER_SHARE_BPS) / 10000);
   const planCleanerCutNaira = cleanerPoolPerCleanNaira * sessionsCount;
   const cleanseProfitPerCleanNaira =
     pricePerCleanNaira - suppliesPerVisitNaira - cleanerPoolPerCleanNaira;

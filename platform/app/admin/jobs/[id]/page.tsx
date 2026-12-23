@@ -174,7 +174,7 @@ export default async function AdminJobDetailPage({ params }: { params: { id: str
             <span>{nairaAmount(netPerClean)} / clean</span>
           </div>
           <div className="kv">
-            <span className="k">70% Cleaner Cut (per clean)</span>
+            <span className="k">{job.uses_custom_pay ? "Worker Pay (Custom)" : "70% Cleaner Cut (per clean)"}</span>
             <strong style={{ color: "var(--primary-purple)" }}>
               {nairaAmount(job.cleaner_pool_per_clean_naira)}
             </strong>

@@ -42,7 +42,7 @@ export function isMissingJobSchemaError(err: { code?: string; message?: string }
   );
 }
 
-function uniqueCleanUuids(raw: unknown): string[] {
+function uniqueCleanUuids(raw: unknown, maxCount = 20): string[] {
   if (!Array.isArray(raw)) return [];
   const out: string[] = [];
   const seen = new Set<string>();
@@ -51,7 +51,44 @@ function uniqueCleanUuids(raw: unknown): string[] {
     if (!UUID.test(s) || seen.has(s)) continue;
     seen.add(s);
     out.push(s);
-    if (out.length >= 2) break;
+    if (out.length >= maxCount) break;
+  }
+  return out;
+}
+
+interface TeamMemberAssignment {
+  cleaner_id: string;
+  custom_pay_naira: number | null;
+}
+
+function extractTeamFromInvoiceData(
+  data: Record<string, unknown>,
+  isRegular: boolean
+): TeamMemberAssignment[] {
+  const maxCount = isRegular ? 2 : 20;
+  const out: TeamMemberAssignment[] = [];
+  const seen = new Set<string>();
+
+  if (!isRegular && Array.isArray(data.cleanerTeam) && data.cleanerTeam.length > 0) {
+    for (const raw of data.cleanerTeam) {
+      if (!raw || typeof raw !== "object") continue;
+      const entry = raw as Record<string, unknown>;
+      const cid = String(entry.cleaner_id ?? "").trim();
+      if (!UUID.test(cid) || seen.has(cid)) continue;
+      seen.add(cid);
+      const rawPay = entry.pay_naira;
+      const parsedPay =
+        rawPay !== null && rawPay !== undefined && rawPay !== "" && Number.isFinite(Number(rawPay))
+          ? Math.max(0, Math.round(Number(rawPay)))
+          : null;
+      out.push({ cleaner_id: cid, custom_pay_naira: parsedPay });
+      if (out.length >= maxCount) break;
+    }
+    if (out.length > 0) return out;
+  }
+
+  for (const cid of uniqueCleanUuids(data.cleanerIds, maxCount)) {
+    out.push({ cleaner_id: cid, custom_pay_naira: null });
   }
   return out;
 }
@@ -129,7 +166,7 @@ export function isMissingVariableSuppliesColumnError(
   if (!err) return false;
   return (
     err.code === "42703" ||
-    /supplies_is_fixed|supplies_actual_total_naira|supplies_finalized_at|supplies_notes/i.test(
+    /supplies_is_fixed|supplies_actual_total_naira|supplies_finalized_at|supplies_notes|uses_custom_pay|custom_pay_naira/i.test(
       err.message ?? ""
     )
   );
@@ -150,14 +187,25 @@ async function creditServedVisitEarnings(
     sessions_count: number;
     materials_by: string;
     supplies_per_visit_naira?: number | null;
+    uses_custom_pay?: boolean | null;
   },
   visitId: string,
   visitDate: string,
-  attendingCleanerIds: string[]
+  attendingCleanerIds: string[],
+  customPaysByCleaner?: Map<string, number> | null
 ) {
   if (attendingCleanerIds.length === 0) return [];
 
   const isRegular = isRegularCleaningService(job.service_name);
+  const useCustom =
+    !isRegular &&
+    Boolean(customPaysByCleaner && attendingCleanerIds.some((cid) => customPaysByCleaner.has(cid)));
+
+  const customAmounts = useCustom
+    ? attendingCleanerIds.map((cid) => Math.max(0, Math.round(customPaysByCleaner?.get(cid) ?? 0)))
+    : null;
+  const customPoolTotal = customAmounts ? customAmounts.reduce((s, a) => s + a, 0) : null;
+
   const econ = computeInvoiceJobEconomics({
     totalNaira: Number(job.invoice_total_naira || 0),
     sessionsCount: Number(job.sessions_count || 1),
@@ -169,6 +217,7 @@ async function creditServedVisitEarnings(
       !isRegular && job.supplies_per_visit_naira != null
         ? Number(job.supplies_per_visit_naira)
         : undefined,
+    customCleanerPoolPerCleanNaira: customPoolTotal,
   });
 
   await db
@@ -178,20 +227,45 @@ async function creditServedVisitEarnings(
     .is("payout_id", null);
 
   const jobLabel = `${job.invoice_number} · ${job.service_name} (${job.property_bedrooms}BR)`;
-  const rowsToInsert = attendingCleanerIds.map((cid, idx) => ({
-    source_type: "INVOICE_VISIT",
-    invoice_visit_id: visitId,
-    booking_id: null,
-    cleaner_id: cid,
-    job_label: jobLabel,
-    earned_on: visitDate,
-    gross_clean_naira: econ.pricePerCleanNaira,
-    supplies_deducted_naira: econ.suppliesPerVisitNaira,
-    net_pool_naira: econ.cleanerPoolPerCleanNaira,
-    share_bps: econ.cleanerSplits[idx]?.shareBps ?? 10000,
-    amount_naira: econ.cleanerSplits[idx]?.amountNaira ?? econ.cleanerPoolPerCleanNaira,
-    payout_id: null,
-  }));
+  const rowsToInsert = attendingCleanerIds.map((cid, idx) => {
+    if (customAmounts) {
+      const amt = customAmounts[idx] ?? 0;
+      const pool = econ.cleanerPoolPerCleanNaira;
+      const bps =
+        pool > 0
+          ? Math.max(1, Math.min(10000, Math.round((amt / pool) * 10000)))
+          : Math.max(1, Math.round(10000 / attendingCleanerIds.length));
+      return {
+        source_type: "INVOICE_VISIT",
+        invoice_visit_id: visitId,
+        booking_id: null,
+        cleaner_id: cid,
+        job_label: jobLabel,
+        earned_on: visitDate,
+        gross_clean_naira: econ.pricePerCleanNaira,
+        supplies_deducted_naira: econ.suppliesPerVisitNaira,
+        net_pool_naira: pool,
+        share_bps: bps,
+        amount_naira: amt,
+        payout_id: null,
+      };
+    }
+
+    return {
+      source_type: "INVOICE_VISIT",
+      invoice_visit_id: visitId,
+      booking_id: null,
+      cleaner_id: cid,
+      job_label: jobLabel,
+      earned_on: visitDate,
+      gross_clean_naira: econ.pricePerCleanNaira,
+      supplies_deducted_naira: econ.suppliesPerVisitNaira,
+      net_pool_naira: econ.cleanerPoolPerCleanNaira,
+      share_bps: econ.cleanerSplits[idx]?.shareBps ?? 10000,
+      amount_naira: econ.cleanerSplits[idx]?.amountNaira ?? econ.cleanerPoolPerCleanNaira,
+      payout_id: null,
+    };
+  });
 
   const { error: earnErr } = await db.from("cleaner_visit_earnings").insert(rowsToInsert);
   if (earnErr) throw new AppError("INTERNAL_ERROR", "Could not record cleaner earnings.");
@@ -248,11 +322,24 @@ export async function syncJobFromInvoice(
     supplies_notes?: string | null;
   } | null;
 
-  const cleanerIds = uniqueCleanUuids(data.cleanerIds);
-  await validateCleanerIds(cleanerIds);
-
   const serviceName = resolveServiceName(data);
   const suppliesIsFixed = isRegularCleaningService(serviceName);
+  const teamAssignments = extractTeamFromInvoiceData(data, suppliesIsFixed);
+  const cleanerIds = teamAssignments.map((t) => t.cleaner_id);
+  await validateCleanerIds(cleanerIds);
+
+  const hasCustomPay =
+    !suppliesIsFixed && teamAssignments.some((t) => t.custom_pay_naira != null);
+  const customPayMap = new Map<string, number>();
+  if (hasCustomPay) {
+    for (const t of teamAssignments) {
+      customPayMap.set(t.cleaner_id, t.custom_pay_naira ?? 0);
+    }
+  }
+  const customCleanerPoolPerCleanNaira = hasCustomPay
+    ? teamAssignments.reduce((s, t) => s + (t.custom_pay_naira ?? 0), 0)
+    : null;
+
   const nextStatus = parseStatus(data.jobStatus, existingJob?.status ?? "ACTIVE");
   const bedrooms = parsePositiveInt(data.beds, 3);
   const billing = data.billing === "oneoff" ? "oneoff" : "monthly";
@@ -274,6 +361,7 @@ export async function syncJobFromInvoice(
     serviceName,
     suppliesOverridePerVisitNaira:
       preservedActualTotal != null ? Math.round(preservedActualTotal / sessionsCount) : undefined,
+    customCleanerPoolPerCleanNaira,
   });
 
   const nowIso = new Date().toISOString();
@@ -289,7 +377,7 @@ export async function syncJobFromInvoice(
         : existingJob?.terminated_at ?? nowIso
       : null;
 
-  const jobPayload = {
+  const jobPayload: Record<string, unknown> = {
     invoice_id: invoice.id,
     invoice_number: invoice.invoice_number,
     status: nextStatus,
@@ -315,6 +403,7 @@ export async function syncJobFromInvoice(
     ...(hasSuppliesCols
       ? {
           supplies_is_fixed: suppliesIsFixed,
+          uses_custom_pay: hasCustomPay,
           ...(suppliesIsFixed
             ? {
                 supplies_actual_total_naira: null,
@@ -333,27 +422,48 @@ export async function syncJobFromInvoice(
     updated_at: nowIso,
   };
 
-  const { data: upserted, error: upsertErr } = await db
+  let upsertRes = await db
     .from("invoice_jobs")
     .upsert(jobPayload, { onConflict: "invoice_id" })
     .select("id")
     .single();
 
+  if (upsertRes.error && isMissingVariableSuppliesColumnError(upsertRes.error)) {
+    delete jobPayload.uses_custom_pay;
+    upsertRes = await db
+      .from("invoice_jobs")
+      .upsert(jobPayload, { onConflict: "invoice_id" })
+      .select("id")
+      .single();
+  }
+
+  const { data: upserted, error: upsertErr } = upsertRes;
   if (upsertErr || !upserted) {
     throw new AppError("INTERNAL_ERROR", "Could not save operational job record.");
   }
   const jobId = upserted.id as string;
 
-  // Replace cleaner assignments (up to 2).
+  // Replace cleaner assignments (up to 2 for regular, up to 20 for non-regular).
   await db.from("invoice_job_cleaners").delete().eq("job_id", jobId);
-  if (cleanerIds.length > 0) {
-    const { error: jcErr } = await db.from("invoice_job_cleaners").insert(
-      cleanerIds.map((cid, idx) => ({
+  if (teamAssignments.length > 0) {
+    let { error: jcErr } = await db.from("invoice_job_cleaners").insert(
+      teamAssignments.map((t, idx) => ({
         job_id: jobId,
-        cleaner_id: cid,
+        cleaner_id: t.cleaner_id,
         slot_order: idx + 1,
+        ...(hasCustomPay ? { custom_pay_naira: t.custom_pay_naira } : {}),
       }))
     );
+    if (jcErr && isMissingVariableSuppliesColumnError(jcErr)) {
+      const retry = await db.from("invoice_job_cleaners").insert(
+        teamAssignments.map((t, idx) => ({
+          job_id: jobId,
+          cleaner_id: t.cleaner_id,
+          slot_order: idx + 1,
+        }))
+      );
+      jcErr = retry.error;
+    }
     if (jcErr) throw new AppError("INTERNAL_ERROR", "Could not assign Cleanse Pros to job.");
   }
 
@@ -412,16 +522,18 @@ export async function syncJobFromInvoice(
             db,
             {
               invoice_number: invoice.invoice_number,
-              service_name: jobPayload.service_name,
+              service_name: String(jobPayload.service_name),
               property_bedrooms: bedrooms,
               invoice_total_naira: econ.invoiceTotalNaira,
               sessions_count: econ.sessionsCount,
               materials_by: materialsBy,
               supplies_per_visit_naira: econ.suppliesPerVisitNaira,
+              uses_custom_pay: hasCustomPay,
             },
             iv.id as string,
             iv.visit_date as string,
-            cleanerIds
+            cleanerIds,
+            hasCustomPay ? customPayMap : null
           );
         }
       }
@@ -454,16 +566,18 @@ export async function syncJobFromInvoice(
             db,
             {
               invoice_number: invoice.invoice_number,
-              service_name: jobPayload.service_name,
+              service_name: String(jobPayload.service_name),
               property_bedrooms: bedrooms,
               invoice_total_naira: econ.invoiceTotalNaira,
               sessions_count: econ.sessionsCount,
               materials_by: materialsBy,
               supplies_per_visit_naira: econ.suppliesPerVisitNaira,
+              uses_custom_pay: hasCustomPay,
             },
             cv.id,
             cv.visit_date,
-            cleanerIds
+            cleanerIds,
+            hasCustomPay ? customPayMap : null
           );
         }
       }
@@ -531,7 +645,7 @@ async function loadInvoiceJobs(filters?: {
   let query = db
     .from("invoice_jobs")
     .select(
-      "*, invoice_job_cleaners(cleaner_id, slot_order, cleaner:cleaners(cleaner_code, full_name)), invoice_job_visits(id, visit_date, slot, status, cleaner_visit_earnings(amount_naira, payout_id))"
+      "*, invoice_job_cleaners(cleaner_id, slot_order, custom_pay_naira, cleaner:cleaners(cleaner_code, full_name)), invoice_job_visits(id, visit_date, slot, status, cleaner_visit_earnings(amount_naira, payout_id))"
     )
     .order("invoice_number", { ascending: false })
     .order("updated_at", { ascending: false })
@@ -633,7 +747,10 @@ async function loadInvoiceJobs(filters?: {
         cleaner_code: c.cleaner?.cleaner_code ?? "",
         full_name: c.cleaner?.full_name ?? "Cleanse Pro",
         slot_order: c.slot_order,
-        per_clean_share_naira: splits[idx]?.amountNaira ?? 0,
+        per_clean_share_naira:
+          c.custom_pay_naira != null
+            ? Number(c.custom_pay_naira)
+            : splits[idx]?.amountNaira ?? 0,
       })),
       visits_total: jVisits.length,
       visits_served: jVisits.filter((v) => v.status === "SERVED").length,
@@ -671,7 +788,7 @@ export async function getInvoiceJob(jobId: string) {
     db
       .from("invoice_jobs")
       .select(
-        "*, invoice_job_cleaners(cleaner_id, slot_order, cleaner:cleaners(id, cleaner_code, full_name, phone_e164, account_status)), invoice_job_visits(*, cleaner_visit_earnings(id, invoice_visit_id, cleaner_id, amount_naira, share_bps, payout_id, cleaner:cleaners(full_name)))"
+        "*, invoice_job_cleaners(cleaner_id, slot_order, custom_pay_naira, cleaner:cleaners(id, cleaner_code, full_name, phone_e164, account_status)), invoice_job_visits(*, cleaner_visit_earnings(id, invoice_visit_id, cleaner_id, amount_naira, share_bps, payout_id, cleaner:cleaners(full_name)))"
       )
       .eq("id", jobId)
       .maybeSingle(),
@@ -747,6 +864,7 @@ export async function getInvoiceJob(jobId: string) {
     job: {
       ...job,
       supplies_is_fixed: suppliesIsFixed,
+      uses_custom_pay: Boolean(job.uses_custom_pay) || assigned.some((c) => c.custom_pay_naira != null),
       supplies_actual_total_naira: suppliesActualTotal,
       supplies_finalized_at: (job.supplies_finalized_at as string | null) ?? null,
       supplies_notes: (job.supplies_notes as string | null) ?? null,
@@ -766,7 +884,9 @@ export async function getInvoiceJob(jobId: string) {
       full_name: c.cleaner?.full_name ?? "Cleanse Pro",
       phone_e164: c.cleaner?.phone_e164 ?? "",
       account_status: c.cleaner?.account_status ?? "ACTIVE",
-      per_clean_share_naira: splits[idx]?.amountNaira ?? 0,
+      custom_pay_naira: c.custom_pay_naira != null ? Number(c.custom_pay_naira) : null,
+      per_clean_share_naira:
+        c.custom_pay_naira != null ? Number(c.custom_pay_naira) : splits[idx]?.amountNaira ?? 0,
     })),
     visits: visits.map((v) => {
       const vEarnings = earningsByVisit.get(v.id) ?? [];
@@ -923,48 +1043,138 @@ export async function updateInvoiceJobStatus(
 export async function updateInvoiceJobCleaners(
   jobId: string,
   cleanerIdsRaw: string[],
-  admin: AdminContext
+  admin: AdminContext,
+  teamInput?: Array<{ cleaner_id: string; custom_pay_naira?: number | null }>
 ) {
   if (!UUID.test(jobId)) throw new AppError("NOT_FOUND", "Job not found.");
   const db = serviceClient();
-  const cleanerIds = uniqueCleanUuids(cleanerIdsRaw);
-  await validateCleanerIds(cleanerIds);
 
   const { data: job } = await db
     .from("invoice_jobs")
-    .select("id, invoice_id")
+    .select("*")
     .eq("id", jobId)
     .maybeSingle();
   if (!job) throw new AppError("NOT_FOUND", "Job not found.");
 
-  await db.from("invoice_job_cleaners").delete().eq("job_id", jobId);
-  if (cleanerIds.length > 0) {
-    await db.from("invoice_job_cleaners").insert(
-      cleanerIds.map((cid, idx) => ({
-        job_id: jobId,
-        cleaner_id: cid,
-        slot_order: idx + 1,
-      }))
-    );
+  const isRegular =
+    typeof job.supplies_is_fixed === "boolean"
+      ? job.supplies_is_fixed
+      : isRegularCleaningService(job.service_name);
+
+  let team: TeamMemberAssignment[] = [];
+  if (!isRegular && Array.isArray(teamInput) && teamInput.length > 0) {
+    const seen = new Set<string>();
+    for (const item of teamInput) {
+      const cid = String(item.cleaner_id ?? "").trim();
+      if (!UUID.test(cid) || seen.has(cid)) continue;
+      seen.add(cid);
+      const rawPay = item.custom_pay_naira;
+      const pay =
+        rawPay !== null && rawPay !== undefined && Number.isFinite(Number(rawPay))
+          ? Math.max(0, Math.round(Number(rawPay)))
+          : null;
+      team.push({ cleaner_id: cid, custom_pay_naira: pay });
+      if (team.length >= 20) break;
+    }
+  } else {
+    const ids = uniqueCleanUuids(cleanerIdsRaw, isRegular ? 2 : 20);
+    team = ids.map((cid) => ({ cleaner_id: cid, custom_pay_naira: null }));
   }
 
-  await db
-    .from("invoice_jobs")
-    .update({ updated_by: admin.adminId, updated_at: new Date().toISOString() })
-    .eq("id", jobId);
+  const cleanerIds = team.map((t) => t.cleaner_id);
+  await validateCleanerIds(cleanerIds);
 
-  await patchInvoiceJsonData(job.invoice_id, { cleanerIds }, admin);
+  const hasCustomPay = !isRegular && team.some((t) => t.custom_pay_naira != null);
+  const customPoolTotal = hasCustomPay
+    ? team.reduce((s, t) => s + (t.custom_pay_naira ?? 0), 0)
+    : null;
+
+  await db.from("invoice_job_cleaners").delete().eq("job_id", jobId);
+  if (team.length > 0) {
+    let { error: jcErr } = await db.from("invoice_job_cleaners").insert(
+      team.map((t, idx) => ({
+        job_id: jobId,
+        cleaner_id: t.cleaner_id,
+        slot_order: idx + 1,
+        ...(hasCustomPay ? { custom_pay_naira: t.custom_pay_naira } : {}),
+      }))
+    );
+    if (jcErr && isMissingVariableSuppliesColumnError(jcErr)) {
+      const retry = await db.from("invoice_job_cleaners").insert(
+        team.map((t, idx) => ({
+          job_id: jobId,
+          cleaner_id: t.cleaner_id,
+          slot_order: idx + 1,
+        }))
+      );
+      jcErr = retry.error;
+    }
+    if (jcErr) throw new AppError("INTERNAL_ERROR", "Could not assign Cleanse Pros to job.");
+  }
+
+  const sessionsCount = Math.max(1, Number(job.sessions_count || 1));
+  const econ = computeInvoiceJobEconomics({
+    totalNaira: Number(job.invoice_total_naira || 0),
+    sessionsCount,
+    bedrooms: Number(job.property_bedrooms || 1),
+    materialsBy: String(job.materials_by ?? "cleanse"),
+    cleanerCount: cleanerIds.length || 1,
+    serviceName: String(job.service_name ?? ""),
+    suppliesOverridePerVisitNaira:
+      !isRegular && job.supplies_per_visit_naira != null
+        ? Number(job.supplies_per_visit_naira)
+        : undefined,
+    customCleanerPoolPerCleanNaira: customPoolTotal,
+  });
+
+  const nowIso = new Date().toISOString();
+  const jobPatch: Record<string, unknown> = {
+    uses_custom_pay: hasCustomPay,
+    cleaner_pool_per_clean_naira: econ.cleanerPoolPerCleanNaira,
+    updated_by: admin.adminId,
+    updated_at: nowIso,
+  };
+  let { error: updErr } = await db.from("invoice_jobs").update(jobPatch).eq("id", jobId);
+  if (updErr && isMissingVariableSuppliesColumnError(updErr)) {
+    delete jobPatch.uses_custom_pay;
+    await db.from("invoice_jobs").update(jobPatch).eq("id", jobId);
+  }
+
+  await patchInvoiceJsonData(
+    job.invoice_id,
+    {
+      cleanerIds,
+      ...(isRegular
+        ? { cleanerTeam: undefined }
+        : {
+            cleanerTeam: team.map((t) => ({
+              cleaner_id: t.cleaner_id,
+              pay_naira: t.custom_pay_naira,
+            })),
+          }),
+    },
+    admin
+  );
 
   await db.from("audit_logs").insert({
     actor_auth_user_id: admin.authUserId,
     action: "invoice_job.cleaners_updated",
     entity_type: "invoice_job",
     entity_id: jobId,
-    after_data: { cleaner_ids: cleanerIds },
+    after_data: {
+      cleaner_ids: cleanerIds,
+      uses_custom_pay: hasCustomPay,
+      cleaner_pool_per_clean_naira: econ.cleanerPoolPerCleanNaira,
+    },
   });
 
   invalidateAdminCache();
-  return { id: jobId, cleaner_ids: cleanerIds };
+  return {
+    id: jobId,
+    cleaner_ids: cleanerIds,
+    uses_custom_pay: hasCustomPay,
+    cleaner_pool_per_clean_naira: econ.cleanerPoolPerCleanNaira,
+  };
 }
 
 /**
@@ -1007,6 +1217,7 @@ export async function updateInvoiceJobSupplies(
   const suppliesPerVisit = Math.round(actualTotal / sessionsCount);
   const cleanNotes = input.supplies_notes?.trim() || null;
 
+  const usesCustomPay = Boolean(job.uses_custom_pay);
   const econ = computeInvoiceJobEconomics({
     totalNaira: Number(job.invoice_total_naira || 0),
     sessionsCount,
@@ -1015,6 +1226,9 @@ export async function updateInvoiceJobSupplies(
     cleanerCount: 1,
     serviceName: String(job.service_name ?? ""),
     suppliesOverridePerVisitNaira: suppliesPerVisit,
+    customCleanerPoolPerCleanNaira: usesCustomPay
+      ? Number(job.cleaner_pool_per_clean_naira || 0)
+      : null,
   });
 
   // Update invoice_jobs (gracefully degrade if migration 0019 hasn't been executed yet).
@@ -1086,6 +1300,24 @@ export async function updateInvoiceJobSupplies(
           const amt = Number(r.amount_naira || 0);
           if (r.payout_id) paidEarningsNaira += amt;
           else unpaidEarningsNaira += amt;
+        }
+        continue;
+      }
+
+      if (usesCustomPay) {
+        // Custom worker pay is fixed per worker; only update supplies_deducted_naira.
+        for (const r of vRows) {
+          const amt = Number(r.amount_naira || 0);
+          unpaidEarningsNaira += amt;
+          const { error: eUpdErr } = await db
+            .from("cleaner_visit_earnings")
+            .update({
+              supplies_deducted_naira: suppliesPerVisit,
+              updated_at: nowIso,
+            })
+            .eq("id", r.id)
+            .is("payout_id", null);
+          if (!eUpdErr) unpaidRecalculated += 1;
         }
         continue;
       }
@@ -1167,6 +1399,7 @@ export async function markInvoiceVisitStatus(
   input: {
     action: "SERVED" | "UNSERVED" | "CANCELLED" | "SCHEDULED";
     cleaner_ids?: string[];
+    cleaner_pays?: Record<string, number>;
     notes?: string;
   },
   admin: AdminContext
@@ -1196,13 +1429,19 @@ export async function markInvoiceVisitStatus(
   }
 
   if (input.action === "SERVED") {
-    let attending = uniqueCleanUuids(input.cleaner_ids);
+    const isRegular =
+      typeof job.supplies_is_fixed === "boolean"
+        ? job.supplies_is_fixed
+        : isRegularCleaningService(job.service_name);
+
+    const { data: assigned } = await db
+      .from("invoice_job_cleaners")
+      .select("cleaner_id, custom_pay_naira")
+      .eq("job_id", jobId)
+      .order("slot_order", { ascending: true });
+
+    let attending = uniqueCleanUuids(input.cleaner_ids, isRegular ? 2 : 20);
     if (attending.length === 0) {
-      const { data: assigned } = await db
-        .from("invoice_job_cleaners")
-        .select("cleaner_id")
-        .eq("job_id", jobId)
-        .order("slot_order", { ascending: true });
       attending = (assigned ?? []).map((r: { cleaner_id: string }) => r.cleaner_id);
     } else {
       await validateCleanerIds(attending);
@@ -1215,6 +1454,22 @@ export async function markInvoiceVisitStatus(
       );
     }
 
+    const customPayMap = new Map<string, number>();
+    if (!isRegular) {
+      for (const row of (assigned ?? []) as Array<{ cleaner_id: string; custom_pay_naira?: number | null }>) {
+        if (row.custom_pay_naira != null) {
+          customPayMap.set(row.cleaner_id, Number(row.custom_pay_naira));
+        }
+      }
+      if (input.cleaner_pays) {
+        for (const [cid, amt] of Object.entries(input.cleaner_pays)) {
+          if (UUID.test(cid) && Number.isFinite(Number(amt))) {
+            customPayMap.set(cid, Math.max(0, Math.round(Number(amt))));
+          }
+        }
+      }
+    }
+
     const rowsToInsert = await creditServedVisitEarnings(
       db,
       {
@@ -1225,10 +1480,12 @@ export async function markInvoiceVisitStatus(
         sessions_count: Number(job.sessions_count || 1),
         materials_by: String(job.materials_by ?? "cleanse"),
         supplies_per_visit_naira: Number(job.supplies_per_visit_naira || 0),
+        uses_custom_pay: Boolean(job.uses_custom_pay) || customPayMap.size > 0,
       },
       visitId,
       String(visit.visit_date),
-      attending
+      attending,
+      customPayMap.size > 0 ? customPayMap : null
     );
 
     await db
