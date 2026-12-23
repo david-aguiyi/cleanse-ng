@@ -110,10 +110,10 @@ export async function registerMarketer(input: {
     throw new AppError("INTERNAL_ERROR", "Run migration 0023_marketers_affiliate_system.sql first.");
   }
   if (existingUsername.data) {
-    throw new AppError("CONFLICT", "This username is already taken. Try another one.", 409);
+    throw new AppError("VALIDATION_ERROR", "This username is already taken. Try another one.", 409);
   }
   if (existingEmail.data) {
-    throw new AppError("CONFLICT", "An account with this email already exists.", 409);
+    throw new AppError("VALIDATION_ERROR", "An account with this email already exists.", 409);
   }
 
   const { data: authData, error: authErr } = await db.auth.admin.createUser({
@@ -130,7 +130,7 @@ export async function registerMarketer(input: {
   if (authErr || !authData.user) {
     const msg = authErr?.message || "Could not create marketer login.";
     if (/already|registered|exists/i.test(msg)) {
-      throw new AppError("CONFLICT", "An account with this email already exists.", 409);
+      throw new AppError("VALIDATION_ERROR", "An account with this email already exists.", 409);
     }
     throw new AppError("VALIDATION_ERROR", msg, 400);
   }
@@ -160,7 +160,7 @@ export async function registerMarketer(input: {
     // Roll back orphan auth user on unique violation or insert error
     await db.auth.admin.deleteUser(authUserId).catch(() => undefined);
     if (insErr?.code === "23505") {
-      throw new AppError("CONFLICT", "This username is already taken. Try another one.", 409);
+      throw new AppError("VALIDATION_ERROR", "This username is already taken. Try another one.", 409);
     }
     throw new AppError("INTERNAL_ERROR", "Could not complete marketer registration.");
   }
@@ -230,14 +230,14 @@ export async function submitMarketerManualLead(
     if (row.booking_status === "cancelled" || row.payment_status === "refunded") continue;
     if (row.payment_status === "partial_paid" || row.payment_status === "fully_paid") {
       throw new AppError(
-        "CONFLICT",
+        "VALIDATION_ERROR",
         "This client phone is already an active/paying Cleanse.ng customer.",
         409
       );
     }
     if (!row.claim_expires_at || String(row.claim_expires_at) > nowIso) {
       throw new AppError(
-        "CONFLICT",
+        "VALIDATION_ERROR",
         "An active referral claim already exists for this client phone number.",
         409
       );

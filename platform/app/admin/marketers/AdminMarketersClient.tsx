@@ -302,13 +302,15 @@ export default function AdminMarketersClient({ initialData }: { initialData: any
       {tab === "leads" && (
         <section>
           <div className="ops-chips" style={{ marginBottom: 12 }}>
-            {[
-              ["all", "All"],
-              ["unpaid", "Unpaid"],
-              ["partial_paid", "50% Paid"],
-              ["fully_paid", "Fully Paid"],
-              ["cancelled", "Cancelled"],
-            ].map(([k, lbl]) => (
+            {(
+              [
+                ["all", "All"],
+                ["unpaid", "Unpaid"],
+                ["partial_paid", "50% Paid"],
+                ["fully_paid", "Fully Paid"],
+                ["cancelled", "Cancelled"],
+              ] as const
+            ).map(([k, lbl]) => (
               <button
                 key={k}
                 type="button"
