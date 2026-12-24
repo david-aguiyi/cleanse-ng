@@ -18,6 +18,10 @@ import {
 } from "../../src/domain/job/pricing";
 import { payoutConfig } from "../../src/config";
 import {
+  addCalendarMonthsIso,
+  computeNextMonthlyPeriod,
+} from "../../src/domain/invoice/schedule";
+import {
   invoiceSaveSchema,
   invoiceJobStatusSchema,
   updateInvoiceJobCleanersSchema,
@@ -620,5 +624,31 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
     expect(dec.cleanerPaidNaira).toBe(54320);
     expect(dec.cleanerOwedNaira).toBe(8488);
     expect(dec.onboardingsCount).toBe(2);
+  });
+
+  it("advances monthly renewal periods cleanly (including month-end clamping) and includes renewal migration SQL", () => {
+    expect(addCalendarMonthsIso("2026-01-31", 1)).toBe("2026-02-28");
+    expect(addCalendarMonthsIso("2026-11-17", 1)).toBe("2026-12-17");
+
+    const next = computeNextMonthlyPeriod({
+      startDate: "2026-11-17",
+      endDate: "2026-12-17",
+      svc: "Residential Home Cleaning",
+      freq: "Once weekly",
+      visitDays: ["tuesday"],
+      sessions: 4,
+    });
+    expect(next.startDate).toBe("2026-12-17");
+    expect(next.endDate).toBe("2027-01-17");
+    expect(next.scheduledVisits.length).toBeGreaterThan(0);
+    expect(next.scheduledVisits.every((v) => v.date >= "2026-12-17" && v.date <= "2027-01-17")).toBe(true);
+
+    const migSql = fs.readFileSync(
+      path.resolve(__dirname, "../../supabase/migrations/0024_job_monthly_renewal.sql"),
+      "utf8"
+    );
+    expect(migSql).toContain("auto_renew boolean not null default false");
+    expect(migSql).toContain("invoice_jobs_renewed_from_uidx");
+    expect(migSql).toContain("invoice_jobs_auto_renew_due_idx");
   });
 });

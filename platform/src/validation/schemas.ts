@@ -491,4 +491,12 @@ export const adminMarkPayoutPaidSchema = z.object({
   payout_reference: z.string().trim().max(200).default(""),
 });
 
+export const renewJobSchema = z.object({
+  status: z.enum(["ACTIVE", "PENDING"]).optional().default("PENDING"),
+});
+
+export const toggleAutoRenewSchema = z.object({
+  auto_renew: z.boolean(),
+});
+
 

@@ -201,6 +201,10 @@ export default async function AdminJobDetailPage({ params }: { params: { id: str
       <ManageInvoiceJob
         jobId={job.id}
         status={job.status}
+        billing={String(job.billing || "monthly")}
+        autoRenew={Boolean(job.auto_renew)}
+        renewedFromJobId={(job.renewed_from_job_id as string | null) ?? null}
+        renewedToJobId={(job.renewed_to_job_id as string | null) ?? null}
         serviceName={String(job.service_name || "")}
         sessionsCount={Math.max(1, Number(job.sessions_count || 1))}
         invoiceTotalNaira={Number(job.invoice_total_naira || 0)}

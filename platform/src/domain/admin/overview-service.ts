@@ -17,6 +17,7 @@ import {
   type SuppliesStatus,
 } from "@/domain/job/pricing";
 import { summarizeMonthlyPayouts } from "@/domain/payout/payout-summary";
+import { processDueAutoRenewals } from "@/domain/job/renewal-service";
 import { buildMonthlyAnalytics, type MonthlyAnalyticsPoint } from "./monthly-analytics";
 
 export type { MonthlyAnalyticsPoint };
@@ -255,6 +256,9 @@ export async function getAdminOverviewData(): Promise<AdminOverviewData> {
 }
 
 async function loadAdminOverviewData(): Promise<AdminOverviewData> {
+  // Silently process any due auto-renew monthly plans before reading telemetry.
+  await processDueAutoRenewals().catch(() => undefined);
+
   const db = serviceClient();
   const todayIso = lagosTodayIso();
   const currentMonthKey = todayIso.slice(0, 7);

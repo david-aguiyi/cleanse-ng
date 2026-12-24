@@ -343,3 +343,66 @@ export function summariseInvoiceSchedule(data: Record<string, unknown> | null | 
     daysLabel,
   };
 }
+
+/** Advances a YYYY-MM-DD date by `months` calendar months, clamping to month-end (e.g. Jan 31 -> Feb 28). */
+export function addCalendarMonthsIso(dateStr: string, months = 1): string {
+  const m = ISO_DATE_RE.exec(dateStr.trim());
+  if (!m) return dateStr;
+  const year = Number(m[1]);
+  const monthIdx = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  const totalMonths = year * 12 + monthIdx + months;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonthIdx = totalMonths % 12;
+  const daysInTargetMonth = new Date(Date.UTC(targetYear, targetMonthIdx + 1, 0)).getUTCDate();
+  const targetDay = Math.min(day, daysInTargetMonth);
+  return `${targetYear}-${String(targetMonthIdx + 1).padStart(2, "0")}-${String(targetDay).padStart(2, "0")}`;
+}
+
+export interface NextMonthlyPeriodResult {
+  startDate: string;
+  endDate: string;
+  scheduledVisits: ScheduledVisit[];
+}
+
+/**
+ * Computes the next 1-month billing period and fresh scheduledVisits for a
+ * recurring monthly routine cleaning plan.
+ */
+export function computeNextMonthlyPeriod(input: {
+  startDate?: string | null;
+  endDate?: string | null;
+  svc?: unknown;
+  freq?: unknown;
+  sessions?: unknown;
+  visitDays?: unknown;
+  visitSlot?: unknown;
+  fallbackTodayIso?: string;
+}): NextMonthlyPeriodResult {
+  const fallbackToday = input.fallbackTodayIso ?? lagosTodayIso();
+  const nextStart = isValidIsoDate(input.endDate)
+    ? input.endDate.trim()
+    : isValidIsoDate(input.startDate)
+      ? addCalendarMonthsIso(input.startDate.trim(), 1)
+      : fallbackToday;
+
+  const nextEnd = addCalendarMonthsIso(nextStart, 1);
+  const slot = normalizeSlot(input.visitSlot) ?? "8am - 12pm";
+
+  const scheduledVisits = generateScheduledVisits({
+    billing: "monthly",
+    svc: input.svc ?? "Residential Home Cleaning",
+    freq: input.freq ?? "Once weekly",
+    sessions: input.sessions ?? 4,
+    startDate: nextStart,
+    endDate: nextEnd,
+    visitDays: input.visitDays,
+    visitSlot: slot,
+  });
+
+  return {
+    startDate: nextStart,
+    endDate: nextEnd,
+    scheduledVisits,
+  };
+}

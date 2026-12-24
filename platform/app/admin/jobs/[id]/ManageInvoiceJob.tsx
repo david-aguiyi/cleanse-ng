@@ -40,6 +40,10 @@ interface VisitRow {
 interface Props {
   jobId: string;
   status: JobStatus;
+  billing: string;
+  autoRenew: boolean;
+  renewedFromJobId: string | null;
+  renewedToJobId: string | null;
   serviceName: string;
   sessionsCount: number;
   invoiceTotalNaira: number;
@@ -80,6 +84,10 @@ const VISIT_PILL: Record<string, string> = {
 export default function ManageInvoiceJob({
   jobId,
   status,
+  billing,
+  autoRenew,
+  renewedFromJobId,
+  renewedToJobId,
   serviceName,
   sessionsCount,
   invoiceTotalNaira,
@@ -114,6 +122,69 @@ export default function ManageInvoiceJob({
   );
   const [suppliesNoteInput, setSuppliesNoteInput] = useState(suppliesNotes ?? "");
   const [busy, setBusy] = useState<string | null>(null);
+  const [autoRenewEnabled, setAutoRenewEnabled] = useState(autoRenew);
+  const [renewStatus, setRenewStatus] = useState<"PENDING" | "ACTIVE">("PENDING");
+  const [renewNotice, setRenewNotice] = useState<string | null>(null);
+  const [renewError, setRenewError] = useState<string | null>(null);
+
+  async function toggleAutoRenew(nextValue: boolean) {
+    setBusy("auto-renew");
+    setRenewError(null);
+    setRenewNotice(null);
+    try {
+      const res = await fetch(`/api/v1/admin/jobs/${jobId}/auto-renew`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ auto_renew: nextValue }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setRenewError(json.error || "Failed to update auto-renew");
+        return;
+      }
+      setAutoRenewEnabled(Boolean(json.data?.auto_renew));
+      setRenewNotice(
+        json.data?.auto_renew
+          ? "Auto-renew enabled. Next month's invoice will generate automatically when this cycle ends."
+          : "Auto-renew turned off."
+      );
+      router.refresh();
+    } catch {
+      setRenewError("Network error while updating auto-renew");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleRenewNextMonth() {
+    setBusy("renew");
+    setRenewError(null);
+    setRenewNotice(null);
+    try {
+      const res = await fetch(`/api/v1/admin/jobs/${jobId}/renew`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: renewStatus }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setRenewError(json.error || "Failed to renew monthly plan");
+        return;
+      }
+      const nextJobId = json.data?.new_job_id;
+      const nextInv = json.data?.new_invoice_number || "Next invoice";
+      setRenewNotice(`Renewed as ${nextInv}. Opening new cycle…`);
+      if (nextJobId) {
+        router.push(`/admin/jobs/${nextJobId}`);
+      } else {
+        router.refresh();
+      }
+    } catch {
+      setRenewError("Network error while renewing monthly plan");
+    } finally {
+      setBusy(null);
+    }
+  }
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -747,6 +818,142 @@ export default function ManageInvoiceJob({
           </table>
         </div>
       </div>
+
+      {billing === "monthly" && (
+        <div
+          className="card"
+          style={{
+            padding: 20,
+            borderColor: "#E5DDF5",
+            background: "#FFFFFF",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "flex-start",
+              gap: 16,
+              flexWrap: "wrap",
+            }}
+          >
+            <div>
+              <div
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  letterSpacing: "0.08em",
+                  textTransform: "uppercase",
+                  color: "#3A1D6D",
+                }}
+              >
+                Recurring Routine Cleaning
+              </div>
+              <h3 style={{ margin: "4px 0 4px", fontSize: 17, color: "#1A0D33" }}>
+                Monthly Renewal
+              </h3>
+              <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                Generates the next sequential invoice, shifts dates by 1 month, keeps assigned Cleanse Pros, and adds Revenue, Supplies, 70% Pool, and Net Profit to the dashboard.
+              </p>
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => toggleAutoRenew(!autoRenewEnabled)}
+                style={{
+                  padding: "8px 14px",
+                  borderRadius: 999,
+                  border: autoRenewEnabled ? "1px solid #3A1D6D" : "1px solid var(--border)",
+                  background: autoRenewEnabled ? "#1A0D33" : "#F8F6FC",
+                  color: autoRenewEnabled ? "#7CFC00" : "#1A0D33",
+                  fontWeight: 600,
+                  fontSize: 12.5,
+                  cursor: busy !== null ? "not-allowed" : "pointer",
+                }}
+              >
+                {busy === "auto-renew"
+                  ? "Updating…"
+                  : autoRenewEnabled
+                    ? "● Auto-Renew: ON"
+                    : "○ Auto-Renew: OFF"}
+              </button>
+            </div>
+          </div>
+
+          <div
+            style={{
+              marginTop: 14,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+              paddingTop: 14,
+              borderTop: "1px solid var(--border)",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              {renewedFromJobId && (
+                <a
+                  href={`/admin/jobs/${renewedFromJobId}`}
+                  className="ops-quick-btn"
+                  style={{ fontSize: 12.5 }}
+                >
+                  ← Previous Month Cycle
+                </a>
+              )}
+              {renewedToJobId ? (
+                <a
+                  href={`/admin/jobs/${renewedToJobId}`}
+                  className="btn-primary"
+                  style={{ fontSize: 12.5, padding: "8px 14px", textDecoration: "none" }}
+                >
+                  View Renewed Next Month →
+                </a>
+              ) : (
+                <>
+                  <label style={{ fontSize: 12.5, color: "#1A0D33", fontWeight: 600 }}>
+                    New cycle status:
+                  </label>
+                  <select
+                    value={renewStatus}
+                    onChange={(e) => setRenewStatus(e.target.value as "PENDING" | "ACTIVE")}
+                    disabled={busy !== null}
+                    style={{
+                      padding: "8px 10px",
+                      borderRadius: 8,
+                      border: "1px solid var(--border)",
+                      fontSize: 13,
+                      background: "#FFFFFF",
+                    }}
+                  >
+                    <option value="PENDING">Awaiting Payment (PENDING)</option>
+                    <option value="ACTIVE">Active — Paid (ACTIVE)</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={busy !== null}
+                    onClick={handleRenewNextMonth}
+                    style={{ padding: "9px 16px", fontSize: 13 }}
+                  >
+                    {busy === "renew" ? "Renewing…" : "Renew for Next Month →"}
+                  </button>
+                </>
+              )}
+            </div>
+
+            {renewNotice && (
+              <div style={{ fontSize: 12.5, color: "#15803d", fontWeight: 600 }}>{renewNotice}</div>
+            )}
+            {renewError && (
+              <div style={{ fontSize: 12.5, color: "#b91c1c", fontWeight: 600 }}>{renewError}</div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
