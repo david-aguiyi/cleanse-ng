@@ -1328,7 +1328,7 @@ function renderInternalPayoutPreview() {
       box.textContent = 'Custom team payout: Fee ' + naira(total) + ' · Supplies: ₦0 (update after clean) · Worker pay: -' + naira(workerTotal) + ' across ' + team.length + ' worker' + (team.length === 1 ? '' : 's') + ' · Est. margin before supplies: ' + naira(estMargin);
     } else {
       const pool = Math.round(perClean * 0.70);
-      box.textContent = 'Custom team payout: Enter each worker's ₦ pay above (or leave blank to default to 70% = ' + naira(pool) + ' split across ' + (team.length || 1) + '). Supplies start at ₦0 and update after completion.';
+      box.textContent = 'Custom team payout: Enter each worker\'s ₦ pay above (or leave blank to default to 70% = ' + naira(pool) + ' split across ' + (team.length || 1) + '). Supplies start at ₦0 and update after completion.';
     }
   }
 }

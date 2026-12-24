@@ -286,6 +286,11 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
     const htmlPath = path.resolve(__dirname, "../../private/invoice-maker.html");
     const html = fs.readFileSync(htmlPath, "utf8");
 
+    // Ensure every inline <script> in invoice-maker.html parses cleanly with zero syntax errors.
+    for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/gi)) {
+      expect(() => new vm.Script(m[1] ?? "")).not.toThrow();
+    }
+
     const constStart = html.indexOf("const WORDS =");
     const constEnd = html.indexOf("function normSlotVal");
     const derivedStart = html.indexOf("/* ---------- derived content ---------- */");
