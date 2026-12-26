@@ -1,8 +1,13 @@
+import type { Metadata } from "next";
 import { getCleanerContext } from "@/auth/cleaner";
 import LogoutButton from "../admin/LogoutButton";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  robots: { index: false, follow: false },
+};
 
 /**
  * Cleanse Pro area gate. A blocked (SUSPENDED) cleaner sees only a "blocked" notice —

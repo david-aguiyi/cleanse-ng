@@ -1,29 +1,115 @@
 User-agent: *
 Allow: /
+Disallow: /admin
+Disallow: /admin/
+Disallow: /pro
+Disallow: /pro/
+Disallow: /api/
+Disallow: /booking/
+Disallow: /c/
 
-# Explicitly welcome AI assistants and answer engines so Cleanse.ng can be
-# surfaced and cited when people ask about cleaning services in Ibadan.
+# Explicitly welcome search engines and AI answer engines so Cleanse.ng can be
+# surfaced and cited for residential cleaning, events, hotels & shortlets in Ibadan.
+User-agent: Googlebot
+Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
+
+User-agent: GoogleOther
+Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
+
+User-agent: Bingbot
+Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
+
 User-agent: GPTBot
 Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
+
 User-agent: OAI-SearchBot
 Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
+
 User-agent: ChatGPT-User
 Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
+
 User-agent: ClaudeBot
 Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
+
 User-agent: Claude-Web
 Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
+
 User-agent: anthropic-ai
 Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
+
 User-agent: PerplexityBot
 Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
+
 User-agent: Perplexity-User
 Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
+
 User-agent: Google-Extended
 Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
+
 User-agent: Applebot-Extended
 Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
+
+User-agent: Amazonbot
+Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
+
+User-agent: Meta-ExternalAgent
+Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
+
+User-agent: DuckAssistBot
+Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
+
 User-agent: CCBot
 Allow: /
+Disallow: /admin
+Disallow: /pro
+Disallow: /api/
 
 Sitemap: https://cleanse.ng/sitemap.xml
