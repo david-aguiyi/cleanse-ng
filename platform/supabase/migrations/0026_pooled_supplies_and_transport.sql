@@ -12,7 +12,7 @@ create table if not exists public.supplies_expenses (
   spent_on date not null default current_date,
   month_key text not null check (month_key ~ '^\d{4}-\d{2}$'),
   notes text,
-  created_by uuid references public.admins(id) on delete set null,
+  created_by uuid references public.admin_users(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
