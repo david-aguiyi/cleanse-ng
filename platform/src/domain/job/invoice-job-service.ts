@@ -308,7 +308,7 @@ export function isMissingVariableSuppliesColumnError(
   if (!err) return false;
   return (
     err.code === "42703" ||
-    /supplies_is_fixed|supplies_actual_total_naira|supplies_finalized_at|supplies_notes|uses_custom_pay|custom_pay_naira|client_payment_status|deposit_pct|amount_paid_naira|balance_due_naira|deposit_paid_at|fully_paid_at|is_external/i.test(
+    /supplies_is_fixed|supplies_actual_total_naira|supplies_finalized_at|supplies_notes|uses_custom_pay|custom_pay_naira|client_payment_status|deposit_pct|amount_paid_naira|balance_due_naira|deposit_paid_at|fully_paid_at|is_external|transport_support_enabled|transport_support_naira|transport_support_note/i.test(
       err.message ?? ""
     )
   );
@@ -1085,12 +1085,16 @@ export async function getInvoiceJob(jobId: string) {
     pricePerCleanNaira: Number(job.price_per_clean_naira || 0),
     sessionsCount: Math.max(1, Number(job.sessions_count || 1)),
     suppliesIsFixed,
-    suppliesPerVisitNaira: Number(job.supplies_per_visit_naira || 0),
-    suppliesActualTotalNaira: suppliesActualTotal,
+    suppliesPerVisitNaira: 0,
+    suppliesActualTotalNaira: null,
     cleanerPoolPerCleanNaira: pool,
     servedVisitsCount,
     paidEarningsNaira,
     unpaidEarningsNaira,
+    transportSupportNaira:
+      job.transport_support_enabled && job.transport_support_naira != null
+        ? Number(job.transport_support_naira)
+        : 0,
   });
 
   const invData = ((job.invoice?.data ?? {}) as Record<string, unknown>) || {};
@@ -1101,6 +1105,11 @@ export async function getInvoiceJob(jobId: string) {
     jobStatus: job.status,
   });
 
+  const transportEnabled = Boolean(job.transport_support_enabled);
+  const transportNaira = transportEnabled
+    ? Math.max(0, Math.round(Number(job.transport_support_naira || 0)))
+    : 0;
+
   return {
     job: {
       ...job,
@@ -1109,6 +1118,9 @@ export async function getInvoiceJob(jobId: string) {
       supplies_actual_total_naira: suppliesActualTotal,
       supplies_finalized_at: (job.supplies_finalized_at as string | null) ?? null,
       supplies_notes: (job.supplies_notes as string | null) ?? null,
+      transport_support_enabled: transportEnabled,
+      transport_support_naira: transportNaira,
+      transport_support_note: (job.transport_support_note as string | null) ?? null,
       plan_cleaner_cut_naira: pool * Math.max(1, Number(job.sessions_count || 1)),
       client_payment_status: payment.paymentStatus,
       deposit_pct: payment.depositPct,
@@ -1999,6 +2011,78 @@ export async function markInvoiceVisitStatus(
 
   invalidateAdminCache();
   return { visit_id: visitId, status: target };
+}
+
+/**
+ * Toggles and updates optional Cleanse-covered Transport Support on a job.
+ * Transport support reduces Cleanse Net Profit ONLY (the 70% cleaner pool stays
+ * full and nothing is added to the Cleaner Payouts Desk).
+ */
+export async function updateInvoiceJobTransport(
+  jobId: string,
+  input: {
+    transport_support_enabled: boolean;
+    transport_support_naira: number;
+    transport_support_note?: string | null;
+  },
+  admin: AdminContext
+) {
+  if (!UUID.test(jobId)) throw new AppError("NOT_FOUND", "Job not found.");
+  const db = serviceClient();
+
+  const { data: job, error: findErr } = await db
+    .from("invoice_jobs")
+    .select("id")
+    .eq("id", jobId)
+    .maybeSingle();
+
+  if (findErr || !job) throw new AppError("NOT_FOUND", "Job not found.");
+
+  const enabled = Boolean(input.transport_support_enabled);
+  const amount = enabled ? Math.max(0, Math.round(Number(input.transport_support_naira || 0))) : 0;
+  const note = input.transport_support_note ? input.transport_support_note.trim() : null;
+
+  const { error: updErr } = await db
+    .from("invoice_jobs")
+    .update({
+      transport_support_enabled: enabled,
+      transport_support_naira: amount,
+      transport_support_note: note,
+      updated_by: admin.adminId,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", jobId);
+
+  if (updErr) {
+    if (isMissingVariableSuppliesColumnError(updErr)) {
+      throw new AppError(
+        "INTERNAL_ERROR",
+        "Run migration 0026_pooled_supplies_and_transport.sql in Supabase first.",
+        503
+      );
+    }
+    throw new AppError("INTERNAL_ERROR", "Could not update transport support.");
+  }
+
+  await db.from("audit_logs").insert({
+    actor_auth_user_id: admin.authUserId,
+    action: "invoice_job.transport_updated",
+    entity_type: "invoice_job",
+    entity_id: jobId,
+    after_data: {
+      transport_support_enabled: enabled,
+      transport_support_naira: amount,
+      transport_support_note: note,
+    },
+  });
+
+  invalidateAdminCache();
+  return {
+    job_id: jobId,
+    transport_support_enabled: enabled,
+    transport_support_naira: amount,
+    transport_support_note: note,
+  };
 }
 
 export interface CleanerProVisit {

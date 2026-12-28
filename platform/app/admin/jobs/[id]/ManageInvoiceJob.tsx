@@ -65,6 +65,9 @@ interface Props {
   suppliesActualTotalNaira: number | null;
   suppliesPerVisitNaira: number;
   suppliesNotes: string | null;
+  transportSupportEnabled: boolean;
+  transportSupportNaira: number;
+  transportSupportNote: string | null;
   cleanerPoolPerClean: number;
   assignedCleaners: AssignedCleaner[];
   selectableCleaners: SelectableCleaner[];
@@ -113,6 +116,9 @@ export default function ManageInvoiceJob({
   suppliesActualTotalNaira,
   suppliesPerVisitNaira,
   suppliesNotes,
+  transportSupportEnabled,
+  transportSupportNaira,
+  transportSupportNote,
   cleanerPoolPerClean,
   assignedCleaners,
   selectableCleaners,
@@ -144,6 +150,9 @@ export default function ManageInvoiceJob({
     )
   );
   const [suppliesNoteInput, setSuppliesNoteInput] = useState(suppliesNotes ?? "");
+  const [transportEnabled, setTransportEnabled] = useState(Boolean(transportSupportEnabled));
+  const [transportAmount, setTransportAmount] = useState(String(transportSupportNaira || 0));
+  const [transportNoteInput, setTransportNoteInput] = useState(transportSupportNote ?? "");
   const [busy, setBusy] = useState<string | null>(null);
   const [autoRenewEnabled, setAutoRenewEnabled] = useState(autoRenew);
   const [renewStatus, setRenewStatus] = useState<"PENDING" | "ACTIVE">("PENDING");
@@ -446,6 +455,40 @@ export default function ManageInvoiceJob({
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not update supplies cost.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function saveTransportSupport() {
+    const parsed = Math.max(0, Math.round(Number(transportAmount) || 0));
+    if (transportEnabled && (!Number.isFinite(parsed) || parsed < 0)) {
+      setError("Enter a valid non-negative naira amount for transport support.");
+      return;
+    }
+    setBusy("transport");
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/v1/admin/jobs/${jobId}/transport`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          transport_support_enabled: transportEnabled,
+          transport_support_naira: transportEnabled ? parsed : 0,
+          transport_support_note: transportNoteInput.trim() || null,
+        }),
+      });
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error?.message ?? "Could not save transport support.");
+      setNotice(
+        transportEnabled
+          ? `Transport support saved (${naira(parsed)}). Deducted from Cleanse profit only — 70% cleaner pool stays full.`
+          : "Transport support turned off."
+      );
+      router.refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save transport support.");
     } finally {
       setBusy(null);
     }
@@ -887,72 +930,85 @@ export default function ManageInvoiceJob({
         </div>
       </div>
 
-      {!suppliesIsFixed && (() => {
-        const previewSupplies = Math.max(0, Math.round(Number(suppliesAmount) || 0));
-        const previewPerVisit = Math.round(previewSupplies / Math.max(1, sessionsCount));
-        const previewEcon = computeInvoiceJobEconomics({
-          totalNaira: invoiceTotalNaira,
-          sessionsCount,
-          bedrooms: propertyBedrooms,
-          serviceName,
-          suppliesOverridePerVisitNaira: previewPerVisit,
-        });
+      {(() => {
+        const previewTransport = transportEnabled ? Math.max(0, Math.round(Number(transportAmount) || 0)) : 0;
         const paidTotal = visits.reduce(
           (sum, v) => sum + v.earnings.filter((e) => Boolean(e.payout_id)).reduce((s, e) => s + e.amount_naira, 0),
           0
         );
-        const previewProfit =
-          paidTotal > 0
-            ? invoiceTotalNaira - previewSupplies - paidTotal
-            : invoiceTotalNaira - previewSupplies - previewEcon.planCleanerCutNaira;
+        const plannedPoolTotal = cleanerPoolPerClean * Math.max(1, sessionsCount);
+        const effectivePool = paidTotal > 0 ? paidTotal : plannedPoolTotal;
+        const previewContribution = invoiceTotalNaira - effectivePool - previewTransport;
         const previewMargin =
-          invoiceTotalNaira > 0 ? Math.round((previewProfit / invoiceTotalNaira) * 1000) / 10 : 0;
+          invoiceTotalNaira > 0 ? Math.round((previewContribution / invoiceTotalNaira) * 1000) / 10 : 0;
 
         return (
           <div className="card">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
               <div>
-                <div className="ops-section-eyebrow">Variable Supplies · {serviceName}</div>
-                <h3 style={{ margin: 0 }}>Actual Supplies Spend &amp; Margin Recalculation</h3>
+                <div className="ops-section-eyebrow">Optional Cleanse Expense</div>
+                <h3 style={{ margin: 0 }}>Transport Support</h3>
               </div>
-              <span className={`ops-status ${suppliesActualTotalNaira != null ? "tone-green" : "tone-amber"}`}>
-                {suppliesActualTotalNaira != null ? "Actual saved" : "Pending actual cost"}
-              </span>
+              <label
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "7px 14px",
+                  borderRadius: 999,
+                  border: transportEnabled ? "1px solid #3A1D6D" : "1px solid var(--border)",
+                  background: transportEnabled ? "#1A0D33" : "#F8F6FC",
+                  color: transportEnabled ? "#7CFC00" : "#1A0D33",
+                  fontWeight: 600,
+                  fontSize: 12.5,
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={transportEnabled}
+                  onChange={(e) => setTransportEnabled(e.target.checked)}
+                  style={{ accentColor: "#7CFC00" }}
+                />
+                {transportEnabled ? "Transport Support: ON" : "Transport Support: OFF"}
+              </label>
             </div>
             <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>
-              Supplies for {serviceName} are not fixed (starts at ₦0). Enter the actual money spent once the
-              service is done to recalculate the 70% cleaner payout and Cleanse profit margin.
+              Cleanse covers this separately — deducted from Cleanse&apos;s profit margin only. Your cleaner&apos;s full
+              70% pool stays untouched, and it is <strong>not</strong> added to the Payouts Desk.
             </p>
             <div className="ops-inline-supply-box">
               <div className="ops-inline-supply-grid">
                 <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
-                  <span style={{ fontWeight: 700, color: "var(--deep-purple)" }}>Actual Supplies Spent (₦)</span>
+                  <span style={{ fontWeight: 700, color: "var(--deep-purple)" }}>Custom Transport Amount (₦)</span>
                   <input
                     type="number"
                     min={0}
                     step={100}
-                    value={suppliesAmount}
-                    onChange={(e) => setSuppliesAmount(e.target.value)}
-                    placeholder="e.g. 4000"
+                    disabled={!transportEnabled}
+                    value={transportAmount}
+                    onChange={(e) => setTransportAmount(e.target.value)}
+                    placeholder="e.g. 2000"
                   />
                 </label>
                 <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
-                  <span style={{ fontWeight: 700, color: "var(--deep-purple)" }}>Supplies Breakdown Note (optional)</span>
+                  <span style={{ fontWeight: 700, color: "var(--deep-purple)" }}>Note (optional)</span>
                   <input
                     type="text"
-                    value={suppliesNoteInput}
-                    onChange={(e) => setSuppliesNoteInput(e.target.value)}
-                    placeholder="e.g. Chemicals, brush, degreaser, bin bags"
+                    disabled={!transportEnabled}
+                    value={transportNoteInput}
+                    onChange={(e) => setTransportNoteInput(e.target.value)}
+                    placeholder="e.g. Akobo to Oluyole return fare"
                   />
                 </label>
                 <button
                   type="button"
                   className="btn-primary"
                   disabled={busy !== null}
-                  onClick={saveSuppliesCost}
+                  onClick={saveTransportSupport}
                   style={{ padding: "9px 16px", fontSize: 13, borderRadius: 9 }}
                 >
-                  {busy === "supplies" ? "Recalculating…" : "Save & Recalculate"}
+                  {busy === "transport" ? "Saving…" : "Save Transport Support"}
                 </button>
               </div>
               <div className="ops-inline-preview">
@@ -960,16 +1016,16 @@ export default function ManageInvoiceJob({
                   Revenue: <strong>{naira(invoiceTotalNaira)}</strong>
                 </span>
                 <span>
-                  Supplies: <strong>{naira(previewSupplies)}</strong>
+                  {paidTotal > 0 ? "Paid Cleaner Payout (Locked)" : "Full Cleaner Pool"}:{" "}
+                  <strong>{naira(effectivePool)}</strong>
                 </span>
                 <span>
-                  {paidTotal > 0 ? "Paid Cleaner Payout (Locked)" : "Recalculated 70% Pool"}:{" "}
-                  <strong>{naira(paidTotal > 0 ? paidTotal : previewEcon.planCleanerCutNaira)}</strong>
+                  Transport Support: <strong>-{naira(previewTransport)}</strong>
                 </span>
                 <span>
-                  Cleanse Profit:{" "}
-                  <strong style={{ color: previewProfit >= 0 ? "#065f46" : "#991b1b" }}>
-                    {naira(previewProfit)} ({previewMargin}%)
+                  Order Contribution (before shared supplies):{" "}
+                  <strong style={{ color: previewContribution >= 0 ? "#065f46" : "#991b1b" }}>
+                    {naira(previewContribution)} ({previewMargin}%)
                   </strong>
                 </span>
               </div>

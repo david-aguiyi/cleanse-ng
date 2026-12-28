@@ -91,6 +91,9 @@ export default async function AdminOverviewPage() {
           <span className="ops-kpi-sub">
             <strong>{headlineFin.profitMarginPct}%</strong> margin · Supplies:{" "}
             {nairaAmount(headlineFin.suppliesTotalNaira)}
+            {headlineFin.transportSupportNaira > 0
+              ? ` · Transport: ${nairaAmount(headlineFin.transportSupportNaira)}`
+              : ""}
           </span>
         </Link>
       </div>
@@ -240,11 +243,13 @@ export default async function AdminOverviewPage() {
       {/* Band 2: Monthly Data Analysis Chart (Green Swoosh) */}
       <AnalyticsChartCard monthlyAnalytics={data.monthlyAnalytics} />
 
-      {/* Band 3: Supplies Spend Tracker & Profit Margin per Order */}
+      {/* Band 3: Shared Supplies Spend Ledger & Profit Margin per Order */}
       <OrderFinancialsPanel
         orders={orderFinancials}
+        suppliesLedger={data.suppliesLedger}
         currentMonthKey={currentMonthKey}
         currentMonthLabel={kpis.currentMonthLabel}
+        todayIso={todayIso}
       />
 
       {/* Band 3: Recent Orders */}

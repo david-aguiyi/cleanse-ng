@@ -59,7 +59,12 @@ export function buildMonthlyAnalytics(input: {
     monthKey: string;
     revenueNaira: number;
     netProfitNaira: number;
-    suppliesTotalNaira: number;
+    suppliesTotalNaira?: number;
+  }>;
+  suppliesExpenses?: Array<{
+    month_key?: string | null;
+    spent_on?: string | null;
+    amount_naira?: number | string | null;
   }>;
   payouts: Array<{
     settled_at?: string | null;
@@ -108,7 +113,21 @@ export function buildMonthlyAnalytics(input: {
     b.ordersCount += 1;
     b.revenueNaira += Math.round(o.revenueNaira || 0);
     b.netProfitNaira += Math.round(o.netProfitNaira || 0);
-    b.suppliesNaira += Math.round(o.suppliesTotalNaira || 0);
+    // If pooled suppliesExpenses is not provided, fall back to per-order supplies.
+    if (!input.suppliesExpenses) {
+      b.suppliesNaira += Math.round(o.suppliesTotalNaira || 0);
+    }
+  }
+
+  if (input.suppliesExpenses) {
+    for (const s of input.suppliesExpenses) {
+      const key = toMonthKey(s.month_key || s.spent_on);
+      if (!key) continue;
+      const amt = Math.max(0, Math.round(Number(s.amount_naira || 0)));
+      const b = ensure(key);
+      b.suppliesNaira += amt;
+      b.netProfitNaira -= amt;
+    }
   }
 
   for (const p of input.payouts) {

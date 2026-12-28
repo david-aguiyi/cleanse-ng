@@ -519,4 +519,62 @@ export const toggleAutoRenewSchema = z.object({
   auto_renew: z.boolean(),
 });
 
+// --------------------------------------------------------------------------
+// Pooled Supplies Ledger & Optional Transport Support
+// --------------------------------------------------------------------------
+export const createSuppliesExpenseSchema = z.object({
+  amount_naira: z.coerce
+    .number()
+    .int("Enter a whole naira amount.")
+    .min(0, "Amount cannot be negative.")
+    .max(50_000_000, "Amount is too large."),
+  item_description: z
+    .string()
+    .trim()
+    .min(2, "Describe what supplies were bought.")
+    .max(200),
+  spent_on: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a valid YYYY-MM-DD date.")
+    .optional(),
+  notes: z.string().trim().max(300).optional(),
+});
+export type CreateSuppliesExpenseInput = z.infer<typeof createSuppliesExpenseSchema>;
+
+export const updateSuppliesExpenseSchema = z
+  .object({
+    amount_naira: z.coerce
+      .number()
+      .int("Enter a whole naira amount.")
+      .min(0, "Amount cannot be negative.")
+      .max(50_000_000, "Amount is too large.")
+      .optional(),
+    item_description: z.string().trim().min(2).max(200).optional(),
+    spent_on: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a valid YYYY-MM-DD date.")
+      .optional(),
+    notes: z.string().trim().max(300).nullable().optional(),
+  })
+  .refine(
+    (v) =>
+      v.amount_naira !== undefined ||
+      v.item_description !== undefined ||
+      v.spent_on !== undefined ||
+      v.notes !== undefined,
+    { message: "Nothing to update." }
+  );
+export type UpdateSuppliesExpenseInput = z.infer<typeof updateSuppliesExpenseSchema>;
+
+export const updateJobTransportSchema = z.object({
+  transport_support_enabled: z.boolean(),
+  transport_support_naira: z.coerce
+    .number()
+    .int("Enter a whole naira amount.")
+    .min(0, "Transport support cannot be negative.")
+    .max(5_000_000, "Transport support amount is too large."),
+  transport_support_note: z.string().trim().max(200).nullable().optional(),
+});
+export type UpdateJobTransportInput = z.infer<typeof updateJobTransportSchema>;
+
 

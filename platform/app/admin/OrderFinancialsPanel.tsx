@@ -3,24 +3,23 @@
 import Link from "next/link";
 import { Fragment, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { OrderFinancialRow } from "@/domain/admin/overview-service";
-import { computeInvoiceJobEconomics } from "@/domain/job/pricing";
+import type { OrderFinancialRow, SuppliesExpenseRow } from "@/domain/admin/overview-service";
 import StatusBadge from "./_components/StatusBadge";
 import { humanJobStatus, nairaAmount, shortDate } from "./format";
 
 type PeriodScope = "all" | "month";
-type SuppliesFilter = "all" | "pending" | "variable" | "fixed";
 
 interface Props {
   orders: OrderFinancialRow[];
+  suppliesLedger: {
+    schemaReady: boolean;
+    items: SuppliesExpenseRow[];
+    totalAllTimeNaira: number;
+    totalThisMonthNaira: number;
+  };
   currentMonthKey: string;
   currentMonthLabel: string;
-}
-
-function suppliesBadge(row: OrderFinancialRow): { label: string; tone: "neutral" | "amber" | "green" } {
-  if (row.suppliesIsFixed) return { label: "Fixed tier", tone: "neutral" };
-  if (row.suppliesStatus === "FINALIZED") return { label: "Actual saved", tone: "green" };
-  return { label: "Pending actual", tone: "amber" };
+  todayIso: string;
 }
 
 function marginToneClass(pct: number): string {
@@ -37,129 +36,178 @@ function marginBadgeTone(pct: number): "green" | "amber" | "red" {
 
 export default function OrderFinancialsPanel({
   orders,
+  suppliesLedger,
   currentMonthKey,
   currentMonthLabel,
+  todayIso,
 }: Props) {
   const router = useRouter();
   const [period, setPeriod] = useState<PeriodScope>("all");
-  const [suppliesFilter, setSuppliesFilter] = useState<SuppliesFilter>("all");
-  const [editingJobId, setEditingJobId] = useState<string | null>(null);
-  const [amountInput, setAmountInput] = useState<string>("");
-  const [notesInput, setNotesInput] = useState<string>("");
-  const [saving, setSaving] = useState(false);
+
+  // Add purchase form state
+  const [newItem, setNewItem] = useState("");
+  const [newAmount, setNewAmount] = useState("");
+  const [newDate, setNewDate] = useState(todayIso);
+  const [newNotes, setNewNotes] = useState("");
+
+  // Edit existing purchase state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editItem, setEditItem] = useState("");
+  const [editAmount, setEditAmount] = useState("");
+  const [editDate, setEditDate] = useState("");
+  const [editNotes, setEditNotes] = useState("");
+
+  const [busy, setBusy] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
-  const periodOrders = useMemo(() => {
-    if (period === "month") {
-      return orders.filter((o) => o.monthKey === currentMonthKey);
-    }
-    return orders;
-  }, [orders, period, currentMonthKey]);
+  const periodOrders = useMemo(
+    () => (period === "month" ? orders.filter((o) => o.monthKey === currentMonthKey) : orders),
+    [orders, period, currentMonthKey]
+  );
 
-  const suppliesSummary = useMemo(() => {
-    let total = 0;
-    let fixed = 0;
-    let variable = 0;
-    let pendingCount = 0;
-    for (const o of periodOrders) {
-      total += o.suppliesTotalNaira;
-      if (o.suppliesIsFixed) fixed += o.suppliesTotalNaira;
-      else {
-        variable += o.suppliesTotalNaira;
-        if (o.suppliesStatus === "PENDING") pendingCount += 1;
-      }
-    }
-    return { total, fixed, variable, pendingCount };
-  }, [periodOrders]);
+  const periodSupplies = useMemo(
+    () =>
+      period === "month"
+        ? suppliesLedger.items.filter((s) => s.month_key === currentMonthKey)
+        : suppliesLedger.items,
+    [suppliesLedger.items, period, currentMonthKey]
+  );
 
-  const marginSummary = useMemo(() => {
+  const summary = useMemo(() => {
     let revenue = 0;
-    let supplies = 0;
     let cleanerPay = 0;
-    let profit = 0;
+    let transport = 0;
     for (const o of periodOrders) {
       revenue += o.revenueNaira;
-      supplies += o.suppliesTotalNaira;
       cleanerPay += o.cleanerPayoutNaira;
-      profit += o.netProfitNaira;
+      transport += o.transportSupportNaira;
     }
-    const marginPct = revenue > 0 ? Math.round((profit / revenue) * 1000) / 10 : 0;
-    return { revenue, supplies, cleanerPay, profit, marginPct };
-  }, [periodOrders]);
+    const supplies = periodSupplies.reduce((sum, s) => sum + s.amount_naira, 0);
+    const contributionBeforeSupplies = revenue - cleanerPay - transport;
+    const netProfit = contributionBeforeSupplies - supplies;
+    const marginPct = revenue > 0 ? Math.round((netProfit / revenue) * 1000) / 10 : 0;
+    const suppliesPct = revenue > 0 ? Math.round((supplies / revenue) * 1000) / 10 : 0;
+    return {
+      revenue,
+      cleanerPay,
+      transport,
+      supplies,
+      suppliesPct,
+      contributionBeforeSupplies,
+      netProfit,
+      marginPct,
+    };
+  }, [periodOrders, periodSupplies]);
 
-  const filteredSupplyOrders = useMemo(() => {
-    switch (suppliesFilter) {
-      case "pending":
-        return periodOrders.filter((o) => !o.suppliesIsFixed && o.suppliesStatus === "PENDING");
-      case "variable":
-        return periodOrders.filter((o) => !o.suppliesIsFixed);
-      case "fixed":
-        return periodOrders.filter((o) => o.suppliesIsFixed);
-      default:
-        return periodOrders;
+  async function handleAddSupply(e: React.FormEvent) {
+    e.preventDefault();
+    const parsedAmt = Math.round(Number(newAmount));
+    if (!newItem.trim() || newItem.trim().length < 2) {
+      setFeedback({ kind: "err", text: "Enter what supplies you bought (e.g. Hypo, Harpic, mop heads)." });
+      return;
     }
-  }, [periodOrders, suppliesFilter]);
-
-  function openEditor(row: OrderFinancialRow) {
-    setFeedback(null);
-    setEditingJobId(row.jobId);
-    const initial =
-      row.suppliesActualTotalNaira != null ? row.suppliesActualTotalNaira : row.suppliesTotalNaira;
-    setAmountInput(String(initial));
-    setNotesInput(row.suppliesNotes ?? "");
-  }
-
-  function closeEditor() {
-    setEditingJobId(null);
-    setAmountInput("");
-    setNotesInput("");
-  }
-
-  async function saveSupplies(row: OrderFinancialRow) {
-    const parsed = Math.round(Number(amountInput));
-    if (!Number.isFinite(parsed) || parsed < 0) {
-      setFeedback({ kind: "err", text: "Enter a valid non-negative naira amount for supplies." });
+    if (!Number.isFinite(parsedAmt) || parsedAmt < 0) {
+      setFeedback({ kind: "err", text: "Enter a valid non-negative Naira amount." });
       return;
     }
 
-    setSaving(true);
+    setBusy("add");
     setFeedback(null);
     try {
-      const res = await fetch(`/api/v1/admin/jobs/${row.jobId}/supplies`, {
-        method: "PATCH",
+      const res = await fetch("/api/v1/admin/supplies", {
+        method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          actual_supplies_naira: parsed,
-          supplies_notes: notesInput.trim() || undefined,
+          item_description: newItem.trim(),
+          amount_naira: parsedAmt,
+          spent_on: newDate || todayIso,
+          notes: newNotes.trim() || undefined,
         }),
       });
       const json = await res.json();
       if (!json.ok) {
-        setFeedback({ kind: "err", text: json.error?.message ?? "Could not update supplies cost." });
+        setFeedback({ kind: "err", text: json.error?.message ?? "Could not add supplies purchase." });
         return;
       }
-
-      const d = json.data;
-      const lockedMsg = d.locked_paid_preserved
-        ? " Paid cleaner receipts were preserved; Cleanse profit reflects actual payout."
-        : d.unpaid_earnings_recalculated > 0
-          ? ` Recalculated ${d.unpaid_earnings_recalculated} unpaid payout ${
-              d.unpaid_earnings_recalculated === 1 ? "entry" : "entries"
-            }.`
-          : "";
-
+      setNewItem("");
+      setNewAmount("");
+      setNewNotes("");
+      setNewDate(todayIso);
       setFeedback({
         kind: "ok",
-        text: `Updated ${row.invoiceNumber} supplies to ${nairaAmount(parsed)} (Net profit: ${nairaAmount(
-          d.margin.netProfitNaira
-        )}, ${d.margin.profitMarginPct}% margin).${lockedMsg}`,
+        text: `Added ${nairaAmount(parsedAmt)} for "${json.data.item_description}". Profit margins recalculated.`,
       });
-      closeEditor();
       router.refresh();
     } catch {
-      setFeedback({ kind: "err", text: "Network error while recalculating supplies." });
+      setFeedback({ kind: "err", text: "Network error while saving supplies purchase." });
     } finally {
-      setSaving(false);
+      setBusy(null);
+    }
+  }
+
+  function startEdit(row: SuppliesExpenseRow) {
+    setFeedback(null);
+    setEditingId(row.id);
+    setEditItem(row.item_description);
+    setEditAmount(String(row.amount_naira));
+    setEditDate(row.spent_on);
+    setEditNotes(row.notes ?? "");
+  }
+
+  async function saveEdit(id: string) {
+    const parsedAmt = Math.round(Number(editAmount));
+    if (!editItem.trim() || editItem.trim().length < 2) {
+      setFeedback({ kind: "err", text: "Item description is required." });
+      return;
+    }
+    if (!Number.isFinite(parsedAmt) || parsedAmt < 0) {
+      setFeedback({ kind: "err", text: "Enter a valid Naira amount." });
+      return;
+    }
+    setBusy(`edit:${id}`);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/v1/admin/supplies/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          item_description: editItem.trim(),
+          amount_naira: parsedAmt,
+          spent_on: editDate || todayIso,
+          notes: editNotes.trim() || null,
+        }),
+      });
+      const json = await res.json();
+      if (!json.ok) {
+        setFeedback({ kind: "err", text: json.error?.message ?? "Could not update entry." });
+        return;
+      }
+      setEditingId(null);
+      setFeedback({ kind: "ok", text: `Updated supplies entry to ${nairaAmount(parsedAmt)}.` });
+      router.refresh();
+    } catch {
+      setFeedback({ kind: "err", text: "Network error while updating supplies entry." });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function removeEntry(id: string, label: string) {
+    setBusy(`del:${id}`);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/v1/admin/supplies/${id}`, { method: "DELETE" });
+      const json = await res.json();
+      if (!json.ok) {
+        setFeedback({ kind: "err", text: json.error?.message ?? "Could not delete entry." });
+        return;
+      }
+      setFeedback({ kind: "ok", text: `Removed "${label}" and recalculated overall profit.` });
+      router.refresh();
+    } catch {
+      setFeedback({ kind: "err", text: "Network error while removing entry." });
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -178,7 +226,7 @@ export default function OrderFinancialsPanel({
         <div>
           <div className="ops-section-eyebrow">Order Economics</div>
           <h2 className="ops-section-title" style={{ fontSize: 20 }}>
-            Supplies Spend &amp; Profit Margins
+            Pooled Supplies Spend &amp; Profit Margins
           </h2>
         </div>
 
@@ -188,7 +236,7 @@ export default function OrderFinancialsPanel({
             className={`ops-segment-btn ${period === "all" ? "is-active" : ""}`}
             onClick={() => setPeriod("all")}
           >
-            All Orders ({orders.length})
+            All Time ({orders.length} orders)
           </button>
           <button
             type="button"
@@ -200,258 +248,262 @@ export default function OrderFinancialsPanel({
         </div>
       </div>
 
+      {!suppliesLedger.schemaReady && (
+        <div className="notice error" style={{ margin: 0 }}>
+          Run migration <code>0026_pooled_supplies_and_transport.sql</code> in Supabase SQL Editor to enable saving
+          supplies purchases and optional transport support.
+        </div>
+      )}
+
       {feedback && (
         <div className={`notice ${feedback.kind === "err" ? "error" : "info"}`} style={{ margin: 0 }}>
           {feedback.text}
         </div>
       )}
 
-      {/* SECTION 1: SUPPLIES BUDGET & SPEND TRACKER */}
+      {/* SECTION 1: SHARED / POOLED SUPPLIES SPEND LEDGER */}
       <section className="ops-fin-card" id="supplies-tracker">
         <div className="ops-fin-head">
           <div>
-            <div className="ops-section-eyebrow">Section 1 · Supplies Spend</div>
-            <h3 className="ops-section-title">Supplies Budget &amp; Actual Spend per Order</h3>
+            <div className="ops-section-eyebrow">Section 1 · Pooled Supplies Ledger</div>
+            <h3 className="ops-section-title">Supplies Purchases (Calculated Altogether)</h3>
             <p className="muted" style={{ margin: "3px 0 0", fontSize: 13 }}>
-              Regular cleaning uses fixed tiers (₦800 for 1–2BR · ₦1,500 for 3–5BR per visit). Deep, Move-in/Move-out,
-              and Post-Fumigation start at ₦0 and can be updated &amp; recalculated once the service is done.
+              Log every supplies purchase here as you buy. Individual jobs calculate the full <strong>70% cleaner pool</strong>{" "}
+              with zero supplies deducted — total supplies spend is subtracted from Cleanse&apos;s overall Net Profit automatically.
             </p>
           </div>
         </div>
 
         <div className="ops-fin-strip">
           <div className="ops-fin-stat">
-            <span className="ops-fin-stat-label">Total Supplies Spend</span>
-            <span className="ops-fin-stat-val">{nairaAmount(suppliesSummary.total)}</span>
-            <span className="ops-fin-stat-sub">Across {periodOrders.length} confirmed orders</span>
-          </div>
-          <div className="ops-fin-stat">
-            <span className="ops-fin-stat-label">Regular (Fixed Tiers)</span>
-            <span className="ops-fin-stat-val">{nairaAmount(suppliesSummary.fixed)}</span>
-            <span className="ops-fin-stat-sub">₦800 / ₦1,500 per clean</span>
-          </div>
-          <div className="ops-fin-stat">
-            <span className="ops-fin-stat-label">Special Cleans (Variable)</span>
-            <span className="ops-fin-stat-val">{nairaAmount(suppliesSummary.variable)}</span>
-            <span className="ops-fin-stat-sub">Deep · Move-in · Fumigation</span>
-          </div>
-          <div className={`ops-fin-stat ${suppliesSummary.pendingCount > 0 ? "is-warn" : ""}`}>
-            <span className="ops-fin-stat-label">Awaiting Actual Cost</span>
-            <span className="ops-fin-stat-val">{suppliesSummary.pendingCount}</span>
+            <span className="ops-fin-stat-label">
+              {period === "month" ? `Supplies (${currentMonthLabel})` : "Total Supplies Spent"}
+            </span>
+            <span className="ops-fin-stat-val">{nairaAmount(summary.supplies)}</span>
             <span className="ops-fin-stat-sub">
-              {suppliesSummary.pendingCount > 0
-                ? "Non-regular orders needing update"
-                : "All special orders finalized"}
+              {periodSupplies.length} {periodSupplies.length === 1 ? "purchase" : "purchases"} logged
+            </span>
+          </div>
+          <div className="ops-fin-stat">
+            <span className="ops-fin-stat-label">Supplies % of Revenue</span>
+            <span className="ops-fin-stat-val">{summary.suppliesPct}%</span>
+            <span className="ops-fin-stat-sub">Of {nairaAmount(summary.revenue)} revenue</span>
+          </div>
+          <div className="ops-fin-stat">
+            <span className="ops-fin-stat-label">This Month ({currentMonthLabel})</span>
+            <span className="ops-fin-stat-val">{nairaAmount(suppliesLedger.totalThisMonthNaira)}</span>
+            <span className="ops-fin-stat-sub">All-time: {nairaAmount(suppliesLedger.totalAllTimeNaira)}</span>
+          </div>
+          <div className="ops-fin-stat is-accent">
+            <span className="ops-fin-stat-label">Net Profit (After Supplies)</span>
+            <span className="ops-fin-stat-val">{nairaAmount(summary.netProfit)}</span>
+            <span className="ops-fin-stat-sub">
+              <strong>{summary.marginPct}%</strong> overall margin
             </span>
           </div>
         </div>
 
-        <div className="ops-chips">
-          {(
-            [
-              ["all", "All Orders", periodOrders.length],
-              ["pending", "Needs Actual Cost", suppliesSummary.pendingCount],
-              ["variable", "Variable (Special)", periodOrders.filter((o) => !o.suppliesIsFixed).length],
-              ["fixed", "Fixed (Regular)", periodOrders.filter((o) => o.suppliesIsFixed).length],
-            ] as const
-          ).map(([key, label, count]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setSuppliesFilter(key)}
-              className={`ops-chip ${suppliesFilter === key ? "is-active" : ""}`}
-            >
-              <span>{label}</span>
-              <span className="ops-chip-count">{count}</span>
-            </button>
-          ))}
-        </div>
+        {/* Quick Add Purchase Form */}
+        <form
+          onSubmit={handleAddSupply}
+          style={{
+            background: "#FAF9FC",
+            border: "1px solid #E5DDF5",
+            borderRadius: 12,
+            padding: 16,
+            marginBottom: 16,
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+            gap: 10,
+            alignItems: "end",
+          }}
+        >
+          <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
+            <span style={{ fontWeight: 700, color: "#1A0D33" }}>What did you buy? *</span>
+            <input
+              type="text"
+              value={newItem}
+              onChange={(e) => setNewItem(e.target.value)}
+              placeholder="e.g. Hypo, Harpic, degreaser, mop heads"
+              required
+              style={{
+                padding: "9px 10px",
+                borderRadius: 8,
+                border: "1px solid var(--border)",
+                background: "#FFFFFF",
+                fontSize: 13,
+              }}
+            />
+          </label>
+
+          <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
+            <span style={{ fontWeight: 700, color: "#1A0D33" }}>Amount Spent (₦) *</span>
+            <input
+              type="number"
+              min={0}
+              step={100}
+              value={newAmount}
+              onChange={(e) => setNewAmount(e.target.value)}
+              placeholder="e.g. 12500"
+              required
+              style={{
+                padding: "9px 10px",
+                borderRadius: 8,
+                border: "1px solid var(--border)",
+                background: "#FFFFFF",
+                fontSize: 13,
+              }}
+            />
+          </label>
+
+          <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
+            <span style={{ fontWeight: 700, color: "#1A0D33" }}>Date Purchased</span>
+            <input
+              type="date"
+              value={newDate}
+              onChange={(e) => setNewDate(e.target.value)}
+              style={{
+                padding: "9px 10px",
+                borderRadius: 8,
+                border: "1px solid var(--border)",
+                background: "#FFFFFF",
+                fontSize: 13,
+              }}
+            />
+          </label>
+
+          <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
+            <span style={{ fontWeight: 700, color: "#1A0D33" }}>Note / Vendor (optional)</span>
+            <input
+              type="text"
+              value={newNotes}
+              onChange={(e) => setNewNotes(e.target.value)}
+              placeholder="e.g. Bulk pack from Bodija market"
+              style={{
+                padding: "9px 10px",
+                borderRadius: 8,
+                border: "1px solid var(--border)",
+                background: "#FFFFFF",
+                fontSize: 13,
+              }}
+            />
+          </label>
+
+          <button
+            type="submit"
+            className="btn-primary"
+            disabled={busy !== null || !suppliesLedger.schemaReady}
+            style={{ padding: "10px 16px", fontSize: 13, borderRadius: 9, whiteSpace: "nowrap" }}
+          >
+            {busy === "add" ? "Adding…" : "+ Add Supplies Spend"}
+          </button>
+        </form>
 
         <div className="ops-fin-table-wrap">
           <table className="ops-fin-table">
             <thead>
               <tr>
-                <th>Order &amp; Client</th>
-                <th>Service</th>
-                <th>Order Status</th>
-                <th>Supplies Rule</th>
-                <th className="ops-num">Supplies Spend</th>
-                <th style={{ textAlign: "right" }}>Action</th>
+                <th>Date</th>
+                <th>Item / Purchase Description</th>
+                <th>Notes</th>
+                <th className="ops-num">Amount</th>
+                <th style={{ textAlign: "right" }}>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {filteredSupplyOrders.length === 0 && (
+              {periodSupplies.length === 0 && (
                 <tr>
-                  <td colSpan={6} style={{ textAlign: "center", padding: 28, color: "var(--mid-gray)" }}>
-                    No orders match this filter.
+                  <td colSpan={5} style={{ textAlign: "center", padding: 24, color: "var(--mid-gray)" }}>
+                    No supplies purchases logged yet in this period. Use the form above to add your first supplies spend.
                   </td>
                 </tr>
               )}
-              {filteredSupplyOrders.map((row) => {
-                const sBadge = suppliesBadge(row);
-                const isEditing = editingJobId === row.jobId;
-                const previewVal = Math.max(0, Math.round(Number(amountInput) || 0));
-                const previewPerVisit = Math.round(previewVal / Math.max(1, row.sessionsCount));
-                const previewEcon = isEditing
-                  ? computeInvoiceJobEconomics({
-                      totalNaira: row.revenueNaira,
-                      sessionsCount: row.sessionsCount,
-                      bedrooms: row.propertyBedrooms,
-                      serviceName: row.serviceName,
-                      suppliesOverridePerVisitNaira: previewPerVisit,
-                    })
-                  : null;
-                const previewProfit = previewEcon
-                  ? row.paidEarningsNaira > 0
-                    ? row.revenueNaira - previewVal - row.paidEarningsNaira
-                    : row.revenueNaira - previewVal - previewEcon.planCleanerCutNaira
-                  : 0;
-                const previewMargin =
-                  row.revenueNaira > 0 ? Math.round((previewProfit / row.revenueNaira) * 1000) / 10 : 0;
-
+              {periodSupplies.map((item) => {
+                const isEditing = editingId === item.id;
                 return (
-                  <Fragment key={row.jobId}>
+                  <Fragment key={item.id}>
                     <tr>
-                      <td>
-                        <Link
-                          href={`/admin/jobs/${row.jobId}`} prefetch={true}
-                          style={{ fontFamily: "var(--font-header)", fontWeight: 600, color: "var(--primary-purple)", textDecoration: "none" }}
-                        >
-                          {row.invoiceNumber}
-                        </Link>
-                        <div style={{ fontWeight: 700, fontSize: 13.5, color: "var(--deep-purple)" }}>
-                          {row.clientName}
-                        </div>
-                        <div className="muted" style={{ fontSize: 12 }}>
-                          {row.clientArea} · {shortDate(row.dateLabel)}
-                        </div>
-                      </td>
-                      <td>
-                        <div style={{ fontWeight: 600, color: "var(--charcoal)" }}>{row.serviceName}</div>
-                        <div className="muted" style={{ fontSize: 12 }}>
-                          {row.propertyBedrooms}BR · {row.sessionsCount}{" "}
-                          {row.sessionsCount === 1 ? "visit" : "visits"}
-                        </div>
-                      </td>
-                      <td>
-                        <StatusBadge status={humanJobStatus(row.status)} />
-                      </td>
-                      <td>
-                        <StatusBadge status={{ label: sBadge.label, tone: sBadge.tone }} />
-                        {row.suppliesNotes && (
-                          <div className="muted" style={{ fontSize: 11.5, marginTop: 4, maxWidth: 220 }}>
-                            {row.suppliesNotes}
-                          </div>
-                        )}
-                      </td>
-                      <td className="ops-num">
-                        <div style={{ fontFamily: "var(--font-header)", fontWeight: 600, color: "var(--deep-purple)" }}>
-                          {nairaAmount(row.suppliesTotalNaira)}
-                        </div>
-                        {row.sessionsCount > 1 && (
-                          <div className="muted" style={{ fontSize: 11.5 }}>
-                            {row.suppliesIsFixed
-                              ? `${Math.max(1, Math.ceil(row.sessionsCount / 4))}× kit (${nairaAmount(row.suppliesPerVisitNaira)}/visit)`
-                              : `${nairaAmount(row.suppliesPerVisitNaira)} / visit`}
-                          </div>
-                        )}
+                      <td style={{ whiteSpace: "nowrap", fontSize: 13 }}>{shortDate(item.spent_on)}</td>
+                      <td style={{ fontWeight: 600, color: "#1A0D33" }}>{item.item_description}</td>
+                      <td className="muted" style={{ fontSize: 12.5 }}>{item.notes || "—"}</td>
+                      <td
+                        className="ops-num"
+                        style={{ fontFamily: "var(--font-header)", fontWeight: 600, color: "#991b1b" }}
+                      >
+                        -{nairaAmount(item.amount_naira)}
                       </td>
                       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                        {row.suppliesIsFixed ? (
-                          <span className="muted" style={{ fontSize: 12 }}>
-                            Auto tier
-                          </span>
-                        ) : (
+                        <div style={{ display: "inline-flex", gap: 6 }}>
                           <button
                             type="button"
-                            className={`ops-quick-btn ${row.suppliesStatus === "PENDING" ? "is-primary" : ""}`}
-                            onClick={() => (isEditing ? closeEditor() : openEditor(row))}
-                            style={{ fontSize: 12, padding: "6px 11px" }}
+                            className="ops-quick-btn"
+                            disabled={busy !== null}
+                            onClick={() => (isEditing ? setEditingId(null) : startEdit(item))}
+                            style={{ fontSize: 12, padding: "5px 10px" }}
                           >
-                            {isEditing
-                              ? "Close"
-                              : row.suppliesStatus === "FINALIZED"
-                                ? "Edit Spend"
-                                : "Update & Recalculate"}
+                            {isEditing ? "Close" : "Edit"}
                           </button>
-                        )}
+                          <button
+                            type="button"
+                            className="ops-quick-btn"
+                            disabled={busy !== null}
+                            onClick={() => removeEntry(item.id, item.item_description)}
+                            style={{ fontSize: 12, padding: "5px 10px", color: "#991b1b" }}
+                          >
+                            {busy === `del:${item.id}` ? "…" : "Delete"}
+                          </button>
+                        </div>
                       </td>
                     </tr>
-
-                    {isEditing && previewEcon && (
+                    {isEditing && (
                       <tr>
-                        <td colSpan={6} style={{ padding: "10px 14px 14px", background: "var(--white)" }}>
-                          <div className="ops-inline-supply-box">
-                            <div className="ops-inline-supply-grid">
-                              <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
-                                <span style={{ fontWeight: 700, color: "var(--deep-purple)" }}>
-                                  Actual Supplies Spent (₦)
-                                </span>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  step={100}
-                                  value={amountInput}
-                                  onChange={(e) => setAmountInput(e.target.value)}
-                                  placeholder="e.g. 4000"
-                                />
-                              </label>
-                              <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
-                                <span style={{ fontWeight: 700, color: "var(--deep-purple)" }}>
-                                  Supplies Breakdown Note (optional)
-                                </span>
-                                <input
-                                  type="text"
-                                  value={notesInput}
-                                  onChange={(e) => setNotesInput(e.target.value)}
-                                  placeholder="e.g. Hypo, Harpic, degreaser, sponge pack"
-                                />
-                              </label>
-                              <div style={{ display: "flex", gap: 8 }}>
-                                <button
-                                  type="button"
-                                  className="btn-primary"
-                                  disabled={saving}
-                                  onClick={() => saveSupplies(row)}
-                                  style={{ padding: "9px 16px", fontSize: 13, borderRadius: 9 }}
-                                >
-                                  {saving ? "Recalculating…" : "Save & Recalculate"}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="ops-quick-btn"
-                                  disabled={saving}
-                                  onClick={closeEditor}
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            </div>
-
-                            <div className="ops-inline-preview">
-                              <span>
-                                Order Revenue: <strong>{nairaAmount(row.revenueNaira)}</strong>
-                              </span>
-                              <span>
-                                New Supplies: <strong>{nairaAmount(previewVal)}</strong>
-                              </span>
-                              <span>
-                                {row.paidEarningsNaira > 0 ? "Paid Cleaner Payout (Locked)" : "New Cleaner 70% Pool"}:{" "}
-                                <strong>
-                                  {nairaAmount(
-                                    row.paidEarningsNaira > 0
-                                      ? row.paidEarningsNaira
-                                      : previewEcon.planCleanerCutNaira
-                                  )}
-                                </strong>
-                              </span>
-                              <span>
-                                New Cleanse Profit:{" "}
-                                <strong style={{ color: previewProfit >= 0 ? "#065f46" : "#991b1b" }}>
-                                  {nairaAmount(previewProfit)} ({previewMargin}%)
-                                </strong>
-                              </span>
-                            </div>
+                        <td colSpan={5} style={{ padding: "10px 14px", background: "#FAF9FC" }}>
+                          <div
+                            style={{
+                              display: "grid",
+                              gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+                              gap: 8,
+                              alignItems: "end",
+                            }}
+                          >
+                            <input
+                              type="text"
+                              value={editItem}
+                              onChange={(e) => setEditItem(e.target.value)}
+                              placeholder="Item description"
+                              style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--border)", fontSize: 13 }}
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              step={100}
+                              value={editAmount}
+                              onChange={(e) => setEditAmount(e.target.value)}
+                              placeholder="Amount (₦)"
+                              style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--border)", fontSize: 13 }}
+                            />
+                            <input
+                              type="date"
+                              value={editDate}
+                              onChange={(e) => setEditDate(e.target.value)}
+                              style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--border)", fontSize: 13 }}
+                            />
+                            <input
+                              type="text"
+                              value={editNotes}
+                              onChange={(e) => setEditNotes(e.target.value)}
+                              placeholder="Notes (optional)"
+                              style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--border)", fontSize: 13 }}
+                            />
+                            <button
+                              type="button"
+                              className="btn-primary"
+                              disabled={busy !== null}
+                              onClick={() => saveEdit(item.id)}
+                              style={{ padding: "8px 14px", fontSize: 12.5, borderRadius: 8 }}
+                            >
+                              {busy === `edit:${item.id}` ? "Saving…" : "Save"}
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -460,19 +512,28 @@ export default function OrderFinancialsPanel({
                 );
               })}
             </tbody>
+            {periodSupplies.length > 0 && (
+              <tfoot>
+                <tr>
+                  <td colSpan={3}>Total Pooled Supplies Spend ({periodSupplies.length} entries)</td>
+                  <td className="ops-num" style={{ color: "#991b1b" }}>-{nairaAmount(summary.supplies)}</td>
+                  <td />
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
       </section>
 
-      {/* SECTION 2: PROFIT MARGIN BY ORDER */}
+      {/* SECTION 2: PROFIT MARGIN BY ORDER & OVERALL NET PROFIT */}
       <section className="ops-fin-card" id="profit-margin">
         <div className="ops-fin-head">
           <div>
             <div className="ops-section-eyebrow">Section 2 · Profitability</div>
-            <h3 className="ops-section-title">Profit Margin per Order</h3>
+            <h3 className="ops-section-title">Profit Margin per Order &amp; Net Profit</h3>
             <p className="muted" style={{ margin: "3px 0 0", fontSize: 13 }}>
-              Full-contract Revenue minus Supplies and 70% Cleaner Payouts, with served progress and realized profit to
-              date. Awaiting Payment quotes are excluded.
+              Each order shows Revenue minus Cleaner Pool (full 70% or custom) and optional Cleanse-covered Transport
+              Support. Pooled supplies spend is deducted in the summary below.
             </p>
           </div>
         </div>
@@ -480,28 +541,26 @@ export default function OrderFinancialsPanel({
         <div className="ops-fin-strip">
           <div className="ops-fin-stat">
             <span className="ops-fin-stat-label">Order Revenue</span>
-            <span className="ops-fin-stat-val">{nairaAmount(marginSummary.revenue)}</span>
+            <span className="ops-fin-stat-val">{nairaAmount(summary.revenue)}</span>
             <span className="ops-fin-stat-sub">{periodOrders.length} confirmed orders</span>
           </div>
           <div className="ops-fin-stat">
-            <span className="ops-fin-stat-label">Supplies Cost</span>
-            <span className="ops-fin-stat-val">{nairaAmount(marginSummary.supplies)}</span>
-            <span className="ops-fin-stat-sub">
-              {marginSummary.revenue > 0
-                ? `${Math.round((marginSummary.supplies / marginSummary.revenue) * 1000) / 10}% of revenue`
-                : "0% of revenue"}
-            </span>
+            <span className="ops-fin-stat-label">Cleaner Payouts</span>
+            <span className="ops-fin-stat-val">{nairaAmount(summary.cleanerPay)}</span>
+            <span className="ops-fin-stat-sub">Full 70% / custom worker pay</span>
           </div>
           <div className="ops-fin-stat">
-            <span className="ops-fin-stat-label">Cleaner Payouts</span>
-            <span className="ops-fin-stat-val">{nairaAmount(marginSummary.cleanerPay)}</span>
-            <span className="ops-fin-stat-sub">70% net base pool</span>
+            <span className="ops-fin-stat-label">Transport + Supplies</span>
+            <span className="ops-fin-stat-val">{nairaAmount(summary.transport + summary.supplies)}</span>
+            <span className="ops-fin-stat-sub">
+              Transport {nairaAmount(summary.transport)} · Supplies {nairaAmount(summary.supplies)}
+            </span>
           </div>
           <div className="ops-fin-stat is-accent">
             <span className="ops-fin-stat-label">Cleanse Net Profit</span>
-            <span className="ops-fin-stat-val">{nairaAmount(marginSummary.profit)}</span>
+            <span className="ops-fin-stat-val">{nairaAmount(summary.netProfit)}</span>
             <span className="ops-fin-stat-sub">
-              <strong>{marginSummary.marginPct}%</strong> overall profit margin
+              <strong>{summary.marginPct}%</strong> overall profit margin
             </span>
           </div>
         </div>
@@ -513,9 +572,9 @@ export default function OrderFinancialsPanel({
                 <th>Order &amp; Client</th>
                 <th>Status &amp; Served</th>
                 <th className="ops-num">Revenue</th>
-                <th className="ops-num">Supplies</th>
                 <th className="ops-num">Cleaner Pay</th>
-                <th className="ops-num">Net Profit</th>
+                <th className="ops-num">Transport</th>
+                <th className="ops-num">Order Share</th>
                 <th className="ops-num">Margin</th>
               </tr>
             </thead>
@@ -533,8 +592,14 @@ export default function OrderFinancialsPanel({
                   <tr key={row.jobId}>
                     <td>
                       <Link
-                        href={`/admin/jobs/${row.jobId}`} prefetch={true}
-                        style={{ fontFamily: "var(--font-header)", fontWeight: 600, color: "var(--primary-purple)", textDecoration: "none" }}
+                        href={`/admin/jobs/${row.jobId}`}
+                        prefetch={true}
+                        style={{
+                          fontFamily: "var(--font-header)",
+                          fontWeight: 600,
+                          color: "var(--primary-purple)",
+                          textDecoration: "none",
+                        }}
                       >
                         {row.invoiceNumber}
                       </Link>
@@ -555,21 +620,27 @@ export default function OrderFinancialsPanel({
                       {nairaAmount(row.revenueNaira)}
                     </td>
                     <td className="ops-num">
-                      <div>-{nairaAmount(row.suppliesTotalNaira)}</div>
-                      <div className="muted" style={{ fontSize: 11 }}>
-                        {row.suppliesStatus === "FIXED"
-                          ? "Fixed"
-                          : row.suppliesStatus === "FINALIZED"
-                            ? "Actual"
-                            : "Pending"}
-                      </div>
-                    </td>
-                    <td className="ops-num">
                       <div>-{nairaAmount(row.cleanerPayoutNaira)}</div>
                       {row.hasLockedPayoutOverride && (
                         <div className="muted" style={{ fontSize: 11 }}>
                           Paid locked
                         </div>
+                      )}
+                    </td>
+                    <td className="ops-num">
+                      {row.transportSupportNaira > 0 ? (
+                        <div>
+                          <span style={{ color: "#92400e", fontWeight: 600 }}>
+                            -{nairaAmount(row.transportSupportNaira)}
+                          </span>
+                          {row.transportSupportNote && (
+                            <div className="muted" style={{ fontSize: 11 }}>
+                              {row.transportSupportNote}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="muted" style={{ fontSize: 12 }}>—</span>
                       )}
                     </td>
                     <td className="ops-num">
@@ -611,14 +682,31 @@ export default function OrderFinancialsPanel({
             {periodOrders.length > 0 && (
               <tfoot>
                 <tr>
-                  <td colSpan={2}>Total ({periodOrders.length} orders)</td>
-                  <td className="ops-num">{nairaAmount(marginSummary.revenue)}</td>
-                  <td className="ops-num">-{nairaAmount(marginSummary.supplies)}</td>
-                  <td className="ops-num">-{nairaAmount(marginSummary.cleanerPay)}</td>
-                  <td className="ops-num" style={{ color: marginSummary.profit >= 0 ? "#065f46" : "#991b1b" }}>
-                    {nairaAmount(marginSummary.profit)}
+                  <td colSpan={2}>Subtotal (before shared supplies)</td>
+                  <td className="ops-num">{nairaAmount(summary.revenue)}</td>
+                  <td className="ops-num">-{nairaAmount(summary.cleanerPay)}</td>
+                  <td className="ops-num">-{nairaAmount(summary.transport)}</td>
+                  <td className="ops-num">{nairaAmount(summary.contributionBeforeSupplies)}</td>
+                  <td className="ops-num">
+                    {summary.revenue > 0
+                      ? `${Math.round((summary.contributionBeforeSupplies / summary.revenue) * 1000) / 10}%`
+                      : "0%"}
                   </td>
-                  <td className="ops-num">{marginSummary.marginPct}%</td>
+                </tr>
+                <tr>
+                  <td colSpan={5}>Less: Pooled Supplies Spend ({periodSupplies.length} purchases)</td>
+                  <td className="ops-num" style={{ color: "#991b1b" }}>-{nairaAmount(summary.supplies)}</td>
+                  <td className="ops-num">-{summary.suppliesPct}%</td>
+                </tr>
+                <tr>
+                  <td colSpan={5}>Final Cleanse Net Profit</td>
+                  <td
+                    className="ops-num"
+                    style={{ color: summary.netProfit >= 0 ? "#065f46" : "#991b1b", fontSize: 15 }}
+                  >
+                    {nairaAmount(summary.netProfit)}
+                  </td>
+                  <td className="ops-num" style={{ fontSize: 15 }}>{summary.marginPct}%</td>
                 </tr>
               </tfoot>
             )}

@@ -29,10 +29,6 @@ export default async function AdminJobDetailPage({ params }: { params: { id: str
   }
 
   const { job, cleaners, visits, selectable_cleaners } = data;
-  const netPerClean = Math.max(
-    0,
-    Number(job.price_per_clean_naira) - Number(job.supplies_per_visit_naira)
-  );
   const servedCount = visits.filter((v) => v.status === "SERVED").length;
   const nextScheduledVisit = visits.find((v) => v.status === "SCHEDULED");
 
@@ -170,28 +166,15 @@ export default async function AdminJobDetailPage({ params }: { params: { id: str
             <strong>{nairaAmount(job.price_per_clean_naira)}</strong>
           </div>
           <div className="kv">
-            <span className="k">
-              {job.supplies_is_fixed
-                ? `Supplies · Fixed (${job.property_bedrooms <= 2 ? "1–2BR ₦800" : "3+ BR ₦1,500"})`
-                : `Supplies · Variable (${
-                    job.supplies_actual_total_naira != null ? "Actual saved" : "Pending actual"
-                  })`}
-            </span>
-            <span style={{ color: "#991b1b", fontWeight: 700 }}>
-              -{nairaAmount(job.margin.suppliesTotalNaira)} total
-              {Number(job.sessions_count || 1) > 1
-                ? ` (${nairaAmount(job.supplies_per_visit_naira)}/visit)`
-                : ""}
+            <span className="k">Supplies Deduction</span>
+            <span style={{ color: "var(--mid-gray)", fontWeight: 600 }}>
+              ₦0 (Pooled in Supplies Ledger)
             </span>
           </div>
           <div className="kv">
-            <span className="k">Net Cleaning Base</span>
-            <span>{nairaAmount(netPerClean)} / clean</span>
-          </div>
-          <div className="kv">
-            <span className="k">{job.uses_custom_pay ? "Worker Pay (Custom)" : "70% Cleaner Cut (per clean)"}</span>
+            <span className="k">{job.uses_custom_pay ? "Worker Pay (Custom)" : "70% Cleaner Cut (Full Invoice)"}</span>
             <strong style={{ color: "var(--primary-purple)" }}>
-              {nairaAmount(job.cleaner_pool_per_clean_naira)}
+              {nairaAmount(job.cleaner_pool_per_clean_naira)} / clean
             </strong>
           </div>
           <div className="kv">
@@ -199,7 +182,20 @@ export default async function AdminJobDetailPage({ params }: { params: { id: str
             <strong>{nairaAmount(job.margin.cleanerPayoutNaira)}</strong>
           </div>
           <div className="kv">
-            <span className="k">Cleanse Net Profit &amp; Margin</span>
+            <span className="k">Transport Support (Optional)</span>
+            <span
+              style={{
+                color: job.transport_support_naira > 0 ? "#92400e" : "var(--mid-gray)",
+                fontWeight: 600,
+              }}
+            >
+              {job.transport_support_naira > 0
+                ? `-${nairaAmount(job.transport_support_naira)} (Cleanse covers)`
+                : "None (₦0)"}
+            </span>
+          </div>
+          <div className="kv">
+            <span className="k">Cleanse Contribution &amp; Margin</span>
             <strong style={{ color: job.margin.netProfitNaira >= 0 ? "#065f46" : "#991b1b" }}>
               {nairaAmount(job.margin.netProfitNaira)} ({job.margin.profitMarginPct}%)
             </strong>
@@ -232,6 +228,9 @@ export default async function AdminJobDetailPage({ params }: { params: { id: str
         suppliesActualTotalNaira={job.supplies_actual_total_naira ?? null}
         suppliesPerVisitNaira={Number(job.supplies_per_visit_naira || 0)}
         suppliesNotes={job.supplies_notes ?? null}
+        transportSupportEnabled={Boolean(job.transport_support_enabled)}
+        transportSupportNaira={Number(job.transport_support_naira || 0)}
+        transportSupportNote={(job.transport_support_note as string | null) ?? null}
         cleanerPoolPerClean={Number(job.cleaner_pool_per_clean_naira || 0)}
         assignedCleaners={cleaners}
         selectableCleaners={selectable_cleaners}

@@ -27,6 +27,7 @@ export interface JobEconomics {
   suppliesIsFixed: boolean;
   suppliesPerVisitNaira: number;
   suppliesTotalNaira: number;
+  transportSupportNaira: number;
   netBasePerCleanNaira: number;
   cleanerPoolPerCleanNaira: number;
   planCleanerCutNaira: number;
@@ -40,11 +41,13 @@ export interface OrderMarginBreakdown {
   revenueNaira: number;
   suppliesTotalNaira: number;
   cleanerPayoutNaira: number;
+  transportSupportNaira: number;
   netProfitNaira: number;
   profitMarginPct: number;
   realizedRevenueNaira: number;
   realizedSuppliesNaira: number;
   realizedCleanerPayoutNaira: number;
+  realizedTransportSupportNaira: number;
   realizedProfitNaira: number;
   suppliesStatus: SuppliesStatus;
   hasLockedPayoutOverride: boolean;
@@ -70,42 +73,30 @@ export function isRegularCleaningService(serviceName?: string | null): boolean {
 }
 
 /**
- * Cleaning supplies base kit cost by bedroom tier:
- * - Regular cleaning: ₦800 per 4-visit cycle (1–2 bedrooms), ₦1,500 (3–5+ bedrooms)
- *   (So 1–4 visits = 1× kit, 5–8 visits = 2× kit / doubles for 8 visits.)
- * - Non-regular cleaning: variable (starts at ₦0 until actual spend is recorded)
+ * Pooled Supplies Model:
+ * Supplies are no longer deducted per job before the 70% cleaner split.
+ * All supplies purchases are recorded in the shared `supplies_expenses` ledger
+ * and deducted from Cleanse's overall Net Profit.
  */
 export function suppliesDeductionPerVisit(
-  bedrooms: number,
+  _bedrooms: number,
   _materialsBy?: string | null,
-  serviceName?: string | null,
-  sessionsCount = 1
+  _serviceName?: string | null,
+  _sessionsCount = 1
 ): number {
-  const total = fixedSuppliesTotalForPlan(bedrooms, sessionsCount, serviceName);
-  if (total <= 0) return 0;
-  const sessions =
-    Number.isFinite(sessionsCount) && sessionsCount > 0 ? Math.floor(sessionsCount) : 1;
-  return Math.round(total / sessions);
+  return 0;
 }
 
 /**
- * Total fixed supplies cost for a regular cleaning plan:
- * 1× tier (₦800 / ₦1,500) for 1–4 visits, doubling (2×) for 5–8 visits (twice weekly).
+ * Pooled Supplies Model: per-job fixed supplies is always ₦0 because supplies
+ * are tracked together in the shared Supplies Spend Ledger.
  */
 export function fixedSuppliesTotalForPlan(
-  bedrooms: number,
-  sessionsCount = 1,
-  serviceName?: string | null
+  _bedrooms: number,
+  _sessionsCount = 1,
+  _serviceName?: string | null
 ): number {
-  if (serviceName != null && !isRegularCleaningService(serviceName)) {
-    return 0;
-  }
-  const br = Number.isFinite(bedrooms) && bedrooms > 0 ? Math.floor(bedrooms) : 1;
-  const baseTier = br <= 2 ? 800 : 1500;
-  const sessions =
-    Number.isFinite(sessionsCount) && sessionsCount > 0 ? Math.floor(sessionsCount) : 1;
-  const packs = Math.max(1, Math.ceil(sessions / 4));
-  return baseTier * packs;
+  return 0;
 }
 
 /**
@@ -135,6 +126,7 @@ export function computeInvoiceJobEconomics(input: {
   serviceName?: string | null;
   suppliesOverridePerVisitNaira?: number | null;
   customCleanerPoolPerCleanNaira?: number | null;
+  transportSupportNaira?: number | null;
 }): JobEconomics {
   const sessionsCount =
     Number.isFinite(input.sessionsCount) && input.sessionsCount > 0
@@ -144,19 +136,11 @@ export function computeInvoiceJobEconomics(input: {
   const pricePerCleanNaira = Math.round(invoiceTotalNaira / sessionsCount);
   const suppliesIsFixed =
     input.serviceName != null ? isRegularCleaningService(input.serviceName) : true;
-  const hasOverride =
-    !suppliesIsFixed &&
-    input.suppliesOverridePerVisitNaira != null &&
-    Number.isFinite(input.suppliesOverridePerVisitNaira) &&
-    input.suppliesOverridePerVisitNaira >= 0;
-
-  const suppliesPerVisitNaira = hasOverride
-    ? Math.round(input.suppliesOverridePerVisitNaira as number)
-    : suppliesDeductionPerVisit(input.bedrooms, input.materialsBy, input.serviceName, sessionsCount);
-  const suppliesTotalNaira = hasOverride
-    ? suppliesPerVisitNaira * sessionsCount
-    : fixedSuppliesTotalForPlan(input.bedrooms, sessionsCount, input.serviceName);
-  const netBasePerCleanNaira = Math.max(0, pricePerCleanNaira - suppliesPerVisitNaira);
+  // Pooled Supplies Model: zero supplies deducted before the 70% cleaner split.
+  const suppliesPerVisitNaira = 0;
+  const suppliesTotalNaira = 0;
+  const transportSupportNaira = Math.max(0, Math.round(Number(input.transportSupportNaira) || 0));
+  const netBasePerCleanNaira = pricePerCleanNaira;
   const hasCustomPool =
     !suppliesIsFixed &&
     input.customCleanerPoolPerCleanNaira != null &&
@@ -166,9 +150,12 @@ export function computeInvoiceJobEconomics(input: {
     ? Math.round(input.customCleanerPoolPerCleanNaira as number)
     : Math.round((netBasePerCleanNaira * CLEANER_SHARE_BPS) / 10000);
   const planCleanerCutNaira = cleanerPoolPerCleanNaira * sessionsCount;
+  const transportPerClean = Math.round(transportSupportNaira / sessionsCount);
+  // Transport support is covered by Cleanse (deducted from Cleanse profit only; 70% pool stays full).
   const cleanseProfitPerCleanNaira =
-    pricePerCleanNaira - suppliesPerVisitNaira - cleanerPoolPerCleanNaira;
-  const planCleanseProfitNaira = invoiceTotalNaira - suppliesTotalNaira - planCleanerCutNaira;
+    pricePerCleanNaira - cleanerPoolPerCleanNaira - transportPerClean;
+  const planCleanseProfitNaira =
+    invoiceTotalNaira - planCleanerCutNaira - transportSupportNaira;
   const profitMarginPct =
     invoiceTotalNaira > 0
       ? Math.round((planCleanseProfitNaira / invoiceTotalNaira) * 1000) / 10
@@ -182,6 +169,7 @@ export function computeInvoiceJobEconomics(input: {
     suppliesIsFixed,
     suppliesPerVisitNaira,
     suppliesTotalNaira,
+    transportSupportNaira,
     netBasePerCleanNaira,
     cleanerPoolPerCleanNaira,
     planCleanerCutNaira,
@@ -194,8 +182,9 @@ export function computeInvoiceJobEconomics(input: {
 
 /**
  * Computes full-contract and realized-to-date margin breakdown for an order.
- * If cleaner payouts have already been settled/locked while actual supplies changed
- * afterward, preserves the locked payout amount so realized profit stays accurate.
+ * Under the Pooled Supplies Model, individual orders deduct ONLY cleaner payouts
+ * and optional Cleanse-covered transport support (shared supplies are subtracted
+ * at the dashboard/company level). Any already-settled cleaner payouts remain locked.
  */
 export function computeOrderMargin(input: {
   invoiceTotalNaira: number;
@@ -208,6 +197,7 @@ export function computeOrderMargin(input: {
   servedVisitsCount: number;
   paidEarningsNaira: number;
   unpaidEarningsNaira: number;
+  transportSupportNaira?: number | null;
 }): OrderMarginBreakdown {
   const sessions = Math.max(1, Math.floor(input.sessionsCount || 1));
   const revenueNaira = Math.max(0, Math.round(input.invoiceTotalNaira || 0));
@@ -216,17 +206,9 @@ export function computeOrderMargin(input: {
       ? Math.round(input.pricePerCleanNaira)
       : Math.round(revenueNaira / sessions);
 
-  const suppliesStatus: SuppliesStatus = input.suppliesIsFixed
-    ? "FIXED"
-    : input.suppliesActualTotalNaira != null
-      ? "FINALIZED"
-      : "PENDING";
-
-  const suppliesTotalNaira = input.suppliesIsFixed
-    ? Math.max(0, Math.round(input.suppliesPerVisitNaira || 0)) * sessions
-    : input.suppliesActualTotalNaira != null
-      ? Math.max(0, Math.round(input.suppliesActualTotalNaira))
-      : Math.max(0, Math.round(input.suppliesPerVisitNaira || 0)) * sessions;
+  const suppliesStatus: SuppliesStatus = "FIXED";
+  const suppliesTotalNaira = 0;
+  const transportSupportNaira = Math.max(0, Math.round(Number(input.transportSupportNaira) || 0));
 
   const served = Math.max(0, Math.floor(input.servedVisitsCount || 0));
   const paid = Math.max(0, Math.round(input.paidEarningsNaira || 0));
@@ -236,43 +218,44 @@ export function computeOrderMargin(input: {
   const remainingUnserved = Math.max(0, sessions - served);
   const remainingPlannedCut = Math.max(0, Math.round(input.cleanerPoolPerCleanNaira || 0)) * remainingUnserved;
 
-  // If paid earnings exist and differ from the current pool formula (e.g. actual
-  // supplies updated after cleaner was already paid), keep the actual locked payout.
+  // Preserve locked settled payouts accurately even if the formula changed later.
   const cleanerPayoutNaira =
     paid > 0
       ? accruedEarnings + remainingPlannedCut
       : Math.max(plannedFullCleanerCut, accruedEarnings);
 
-  const hasLockedPayoutOverride =
-    paid > 0 && !input.suppliesIsFixed && input.suppliesActualTotalNaira != null;
+  const hasLockedPayoutOverride = paid > 0 && paid + unpaid !== plannedFullCleanerCut;
 
-  const netProfitNaira = revenueNaira - suppliesTotalNaira - cleanerPayoutNaira;
+  const netProfitNaira = revenueNaira - cleanerPayoutNaira - transportSupportNaira;
   const profitMarginPct =
     revenueNaira > 0 ? Math.round((netProfitNaira / revenueNaira) * 1000) / 10 : 0;
 
   const realizedVisits = Math.min(served, sessions);
   const realizedRevenueNaira =
     realizedVisits >= sessions ? revenueNaira : pricePerClean * realizedVisits;
-  const realizedSuppliesNaira =
+  const realizedSuppliesNaira = 0;
+  const realizedTransportSupportNaira =
     realizedVisits >= sessions
-      ? suppliesTotalNaira
-      : Math.round((suppliesTotalNaira / sessions) * realizedVisits);
+      ? transportSupportNaira
+      : Math.round((transportSupportNaira / sessions) * realizedVisits);
   const realizedCleanerPayoutNaira =
     accruedEarnings > 0
       ? accruedEarnings
       : Math.max(0, Math.round(input.cleanerPoolPerCleanNaira || 0)) * realizedVisits;
   const realizedProfitNaira =
-    realizedRevenueNaira - realizedSuppliesNaira - realizedCleanerPayoutNaira;
+    realizedRevenueNaira - realizedCleanerPayoutNaira - realizedTransportSupportNaira;
 
   return {
     revenueNaira,
     suppliesTotalNaira,
     cleanerPayoutNaira,
+    transportSupportNaira,
     netProfitNaira,
     profitMarginPct,
     realizedRevenueNaira,
     realizedSuppliesNaira,
     realizedCleanerPayoutNaira,
+    realizedTransportSupportNaira,
     realizedProfitNaira,
     suppliesStatus,
     hasLockedPayoutOverride,
