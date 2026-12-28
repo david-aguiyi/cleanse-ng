@@ -25,6 +25,7 @@ import {
   isExternalCleanerRecord,
   isRegularCleaningService,
   JOB_STATUSES,
+  planSyncedVisits,
   splitCleanerPool,
   targetStatusForUnservedVisit,
   type ClientPaymentBreakdown,
@@ -684,7 +685,7 @@ export async function syncJobFromInvoice(
     if (jcErr) throw new AppError("INTERNAL_ERROR", "Could not assign workers to job.");
   }
 
-  // Sync visits while preserving any SERVED history cleanly.
+  // Sync visits while preserving any SERVED history cleanly and capping total visits at sessionsCount.
   const desiredVisits = expandInvoiceVisits(data, { includeUnreserved: true });
   const { data: currentVisitsRaw } = await db
     .from("invoice_job_visits")
@@ -698,33 +699,26 @@ export async function syncJobFromInvoice(
     status: VisitStatus;
   }>;
 
-  const visitNormKey = (date: string, slot: string) => `${date}|${normalizeSlot(slot) || slot}`;
-  const desiredKeys = new Set(desiredVisits.map((v) => `${v.date}|${v.slot}`));
-  const currentByKey = new Map<string, (typeof currentVisits)[number]>();
-  for (const cv of currentVisits) {
-    currentByKey.set(visitNormKey(cv.visit_date, cv.slot), cv);
-  }
-
-  const removeIds = currentVisits
-    .filter((cv) => cv.status !== "SERVED" && !desiredKeys.has(visitNormKey(cv.visit_date, cv.slot)))
-    .map((cv) => cv.id);
+  const { removeIds, toInsert: plannedInsert, keptUnserved } = planSyncedVisits({
+    currentVisits,
+    desiredVisits,
+    sessionsCount: econ.sessionsCount,
+  });
 
   if (removeIds.length > 0) {
     await db.from("invoice_job_visits").delete().in("id", removeIds);
   }
 
-  const toInsert = desiredVisits
-    .filter((dv) => !currentByKey.has(`${dv.date}|${dv.slot}`))
-    .map((dv) => {
-      const vStatus = targetStatusForUnservedVisit(nextStatus, "SCHEDULED", dv.date, todayIso);
-      return {
-        job_id: jobId,
-        visit_date: dv.date,
-        slot: dv.slot,
-        status: vStatus,
-        ...(vStatus === "SERVED" ? { served_at: nowIso, served_by_admin_id: admin.adminId } : {}),
-      };
-    });
+  const toInsert = plannedInsert.map((dv) => {
+    const vStatus = targetStatusForUnservedVisit(nextStatus, "SCHEDULED", dv.date, todayIso);
+    return {
+      job_id: jobId,
+      visit_date: dv.date,
+      slot: dv.slot,
+      status: vStatus,
+      ...(vStatus === "SERVED" ? { served_at: nowIso, served_by_admin_id: admin.adminId } : {}),
+    };
+  });
 
   if (toInsert.length > 0) {
     const { data: insertedVisits, error: insErr } = await db
@@ -758,8 +752,7 @@ export async function syncJobFromInvoice(
   }
 
   // If subscription status changed via Invoice Maker, transition kept unserved visits.
-  for (const cv of currentVisits) {
-    if (!desiredKeys.has(visitNormKey(cv.visit_date, cv.slot))) continue;
+  for (const cv of keptUnserved) {
     const nextVStatus = targetStatusForUnservedVisit(nextStatus, cv.status, cv.visit_date, todayIso);
     if (nextVStatus !== cv.status) {
       await db

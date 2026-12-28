@@ -21,6 +21,7 @@ import {
   computeClientPaymentBreakdown,
   classifyVisitTimelineGroup,
   compareActiveTimelineItems,
+  planSyncedVisits,
 } from "../../src/domain/job/pricing";
 import { payoutConfig } from "../../src/config";
 import {
@@ -831,6 +832,25 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
     expect(mig025).toContain("add column if not exists client_payment_status text");
     expect(mig025).toContain("add column if not exists amount_paid_naira bigint");
     expect(mig025).toContain("add column if not exists balance_due_naira bigint");
+  });
+
+  it("caps re-synced visits at sessions_count when weekdays change mid-month with preserved SERVED visits", () => {
+    const plan = planSyncedVisits({
+      sessionsCount: 4,
+      currentVisits: [
+        { id: "v1", visit_date: "2026-12-11", slot: "8am - 12pm", status: "SERVED" },
+        { id: "v2", visit_date: "2026-12-18", slot: "8am - 12pm", status: "SERVED" },
+        { id: "v3", visit_date: "2026-12-25", slot: "8am - 12pm", status: "SERVED" },
+        { id: "v4", visit_date: "2027-01-01", slot: "8am - 12pm", status: "SCHEDULED" },
+      ],
+      desiredVisits: [
+        { date: "2026-12-24", slot: "8am - 12pm" },
+        { date: "2026-12-31", slot: "8am - 12pm" },
+      ],
+    });
+
+    expect(plan.removeIds).toEqual(["v4"]);
+    expect(plan.toInsert).toEqual([{ date: "2026-12-31", slot: "8am - 12pm" }]);
   });
 });
 

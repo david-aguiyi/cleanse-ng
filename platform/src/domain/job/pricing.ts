@@ -3,6 +3,8 @@
  * subscription/visit lifecycle rules for Cleanse Jobs & Payouts.
  */
 
+import { normalizeSlot, type CanonicalSlot } from "../invoice/schedule";
+
 export const CLEANER_SHARE_BPS = 7000; // 70% cleaner cut after supplies
 
 export const JOB_STATUSES = ["PENDING", "ACTIVE", "PAUSED", "ENDED", "TERMINATED"] as const;
@@ -571,4 +573,69 @@ export function compareActiveTimelineItems(
   });
 }
 
+/**
+ * Plans which unserved visits to remove, insert, or keep when re-syncing an
+ * invoice schedule so preserved SERVED visits + newly scheduled visits never
+ * exceed `sessionsCount` (e.g. when switching weekdays mid-month).
+ */
+export function planSyncedVisits<
+  TCurrent extends { id: string; visit_date: string; slot: string; status: VisitStatus },
+  TDesired extends { date: string; slot: CanonicalSlot },
+>(params: {
+  currentVisits: TCurrent[];
+  desiredVisits: TDesired[];
+  sessionsCount: number;
+}): {
+  removeIds: string[];
+  toInsert: TDesired[];
+  keptUnserved: TCurrent[];
+} {
+  const { currentVisits, desiredVisits, sessionsCount } = params;
+  const visitNormKey = (date: string, slot: string) => `${date}|${normalizeSlot(slot) || slot}`;
 
+  const desiredSorted = [...desiredVisits].sort((a, b) => a.date.localeCompare(b.date));
+  const desiredKeys = new Set(desiredSorted.map((v) => `${v.date}|${v.slot}`));
+
+  const servedCount = currentVisits.filter((cv) => cv.status === "SERVED").length;
+  const remainingSlots =
+    sessionsCount > 0 ? Math.max(0, sessionsCount - servedCount) : desiredSorted.length;
+
+  const currentServedKeys = new Set(
+    currentVisits
+      .filter((cv) => cv.status === "SERVED")
+      .map((cv) => visitNormKey(cv.visit_date, cv.slot))
+  );
+  const desiredUnservedPool = desiredSorted.filter(
+    (dv) => !currentServedKeys.has(`${dv.date}|${dv.slot}`)
+  );
+  const selectedDesiredUnserved =
+    remainingSlots === 0
+      ? []
+      : desiredUnservedPool.slice(Math.max(0, desiredUnservedPool.length - remainingSlots));
+  const selectedUnservedKeys = new Set(
+    selectedDesiredUnserved.map((dv) => `${dv.date}|${dv.slot}`)
+  );
+
+  const removeIds = currentVisits
+    .filter((cv) => {
+      if (cv.status === "SERVED") return false;
+      const key = visitNormKey(cv.visit_date, cv.slot);
+      return !desiredKeys.has(key) || !selectedUnservedKeys.has(key);
+    })
+    .map((cv) => cv.id);
+
+  const currentByKey = new Map<string, TCurrent>();
+  for (const cv of currentVisits) {
+    currentByKey.set(visitNormKey(cv.visit_date, cv.slot), cv);
+  }
+
+  const toInsert = selectedDesiredUnserved.filter(
+    (dv) => !currentByKey.has(`${dv.date}|${dv.slot}`)
+  );
+
+  const keptUnserved = currentVisits.filter(
+    (cv) => cv.status !== "SERVED" && selectedUnservedKeys.has(visitNormKey(cv.visit_date, cv.slot))
+  );
+
+  return { removeIds, toInsert, keptUnserved };
+}
