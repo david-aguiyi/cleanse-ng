@@ -709,8 +709,14 @@ export async function syncJobFromInvoice(
     await db.from("invoice_job_visits").delete().in("id", removeIds);
   }
 
+  // When editing an already-ACTIVE job's schedule (e.g. changing weekday mid-month),
+  // newly inserted dates must start as SCHEDULED rather than auto-serving past dates
+  // and silently crediting cleaner payouts without explicit admin confirmation.
+  const isEditingAlreadyActiveJob = Boolean(existingJob && existingJob.status === "ACTIVE");
   const toInsert = plannedInsert.map((dv) => {
-    const vStatus = targetStatusForUnservedVisit(nextStatus, "SCHEDULED", dv.date, todayIso);
+    const vStatus = isEditingAlreadyActiveJob
+      ? "SCHEDULED"
+      : targetStatusForUnservedVisit(nextStatus, "SCHEDULED", dv.date, todayIso);
     return {
       job_id: jobId,
       visit_date: dv.date,
