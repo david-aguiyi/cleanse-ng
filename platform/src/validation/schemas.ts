@@ -331,13 +331,20 @@ export const invoiceSaveSchema = z.object({
       cleanerTeam: z
         .array(
           z.object({
-            cleaner_id: z.string().uuid(),
-            pay_naira: z.coerce.number().int().min(0).max(5_000_000).nullable().optional(),
+            cleaner_id: z.string().trim().max(60).nullable().optional(),
+            outside_name: z.string().trim().max(120).nullable().optional(),
+            pay_naira: z
+              .preprocess(
+                (v) => (v === "" || v === undefined ? null : v),
+                z.coerce.number().int().min(0).max(5_000_000).nullable()
+              )
+              .optional(),
           })
         )
         .max(20)
         .optional(),
       jobStatus: z.enum(["PENDING", "ACTIVE", "PAUSED", "ENDED", "TERMINATED"]).optional(),
+      clientPaymentStatus: z.enum(["UNPAID", "DEPOSIT_PAID", "FULLY_PAID"]).optional(),
       items: z
         .array(z.object({ d: z.string().max(300).optional(), a: z.union([z.number(), z.string().max(40)]).optional() }).passthrough())
         .min(1)
@@ -368,18 +375,30 @@ export const invoiceJobStatusSchema = z.object({
 export type InvoiceJobStatusInput = z.infer<typeof invoiceJobStatusSchema>;
 
 export const updateInvoiceJobCleanersSchema = z.object({
-  cleaner_ids: z.array(z.string().uuid()).max(20),
+  cleaner_ids: z.array(z.string().uuid()).max(20).default([]),
   team: z
     .array(
       z.object({
-        cleaner_id: z.string().uuid(),
-        custom_pay_naira: z.coerce.number().int().min(0).max(5_000_000).nullable().optional(),
+        cleaner_id: z.string().trim().max(60).nullable().optional(),
+        outside_name: z.string().trim().max(120).nullable().optional(),
+        custom_pay_naira: z
+          .preprocess(
+            (v) => (v === "" || v === undefined ? null : v),
+            z.coerce.number().int().min(0).max(5_000_000).nullable()
+          )
+          .optional(),
       })
     )
     .max(20)
     .optional(),
 });
 export type UpdateInvoiceJobCleanersInput = z.infer<typeof updateInvoiceJobCleanersSchema>;
+
+export const updateClientPaymentSchema = z.object({
+  payment_status: z.enum(["UNPAID", "DEPOSIT_PAID", "FULLY_PAID"]),
+  deposit_pct: z.coerce.number().int().min(1).max(99).optional(),
+});
+export type UpdateClientPaymentInput = z.infer<typeof updateClientPaymentSchema>;
 
 export const markVisitServedSchema = z.object({
   action: z.enum(["SERVED", "UNSERVED", "CANCELLED", "SCHEDULED"]),
@@ -404,6 +423,7 @@ export const settlePayoutSchema = z.object({
   cutoff_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid cut-off date."),
   idempotency_key: z.string().uuid(),
   reference_note: z.string().trim().max(200).optional(),
+  direct_payout: z.boolean().optional(),
 });
 export type SettlePayoutInput = z.infer<typeof settlePayoutSchema>;
 

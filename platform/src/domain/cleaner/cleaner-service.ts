@@ -152,6 +152,7 @@ export async function listCleaners(filters: CleanerListFilters) {
       .select(
         "id, cleaner_code, full_name, phone_e164, account_status, availability, verified, deployment_ready, rating, completed_jobs, work_rate_label, created_at, invoice_job_cleaners(job:invoice_jobs(status)), cleaner_visit_earnings(id)"
       )
+      .not("cleaner_code", "ilike", "EXT-%")
       .order("created_at", { ascending: false })
       .limit(Math.min(filters.limit ?? 100, 200));
 
@@ -189,6 +190,7 @@ export async function getLeaderboard(limit = 200) {
     .select(
       "id, cleaner_code, full_name, account_status, availability, rating, completed_jobs, completion_rate, cancellation_rate, acceptance_rate"
     )
+    .not("cleaner_code", "ilike", "EXT-%")
     .limit(limit);
 
   const { data: asg } = await db.from("job_assignments").select("cleaner_id, status");

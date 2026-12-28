@@ -13,6 +13,7 @@ import { shortDate } from "../format";
 interface Props {
   cleanerId: string;
   cleanerName: string;
+  isExternal?: boolean;
   bankAccount: CleanerBankAccount | null;
   unpaidTotalNaira: number;
   unpaidCount: number;
@@ -58,6 +59,7 @@ function monthEndDate(monthKey: string): string {
 export default function PayoutActions({
   cleanerId,
   cleanerName,
+  isExternal = false,
   bankAccount,
   unpaidTotalNaira,
   unpaidCount,
@@ -71,6 +73,11 @@ export default function PayoutActions({
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [showBreakdown, setShowBreakdown] = useState(false);
+  const [editingBank, setEditingBank] = useState(false);
+  const [bankNameInput, setBankNameInput] = useState(bankAccount?.bank_name ?? "");
+  const [acctNoInput, setAcctNoInput] = useState(bankAccount?.account_number ?? "");
+  const [acctNameInput, setAcctNameInput] = useState(bankAccount?.account_name ?? cleanerName);
+  const [savingBank, setSavingBank] = useState(false);
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const visibleEarnings =
@@ -102,21 +109,77 @@ export default function PayoutActions({
     }
   }
 
-  async function settle() {
-    if (!bankAccount) {
-      setMsg({ kind: "err", text: "Cleaner must add bank details in /pro/profile before settlement." });
+  async function saveBankDetails() {
+    const cleanBank = bankNameInput.trim();
+    const cleanNo = acctNoInput.replace(/\s+/g, "");
+    const cleanName = acctNameInput.trim();
+    if (cleanBank.length < 2) {
+      setMsg({ kind: "err", text: "Enter a bank name (e.g. OPay, GTBank, Moniepoint)." });
+      return;
+    }
+    if (!/^\d{10}$/.test(cleanNo)) {
+      setMsg({ kind: "err", text: "Account number must be 10 digits." });
+      return;
+    }
+    if (cleanName.length < 2) {
+      setMsg({ kind: "err", text: "Enter the account holder name." });
+      return;
+    }
+
+    setSavingBank(true);
+    setMsg(null);
+    try {
+      const res = await fetch(`/api/v1/admin/cleaners/${cleanerId}/bank-account`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bank_name: cleanBank,
+          account_number: cleanNo,
+          account_name: cleanName,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setMsg({ kind: "err", text: json.error?.message ?? "Could not save bank details." });
+        return;
+      }
+      setEditingBank(false);
+      setMsg({ kind: "ok", text: "Bank details saved. You can now transfer and click Confirm Paid." });
+      router.refresh();
+    } catch {
+      setMsg({ kind: "err", text: "Network error while saving bank details." });
+    } finally {
+      setSavingBank(false);
+    }
+  }
+
+  async function settle(directPayout = false) {
+    if (!bankAccount && !directPayout) {
+      setMsg({
+        kind: "err",
+        text: isExternal
+          ? "Enter bank details above or use Confirm Direct / Cash Paid."
+          : "Enter bank details above or ask the Pro to add them in /pro/profile.",
+      });
       return;
     }
     if (activeBucket.totalNaira <= 0 || activeBucket.visitCount <= 0) {
       setMsg({ kind: "err", text: "Nothing owed for this period." });
       return;
     }
-    const label = activeBucket.periodKey === "all" ? "all unpaid cleans through today" : `month ${activeBucket.periodKey}`;
+    const label =
+      activeBucket.periodKey === "all"
+        ? "all unpaid cleans through today"
+        : `month ${activeBucket.periodKey}`;
+    const destLabel = directPayout
+      ? `${cleanerName} (Direct / Cash)`
+      : `${cleanerName} (${bankAccount!.bank_name} · ${bankAccount!.account_number})`;
+
     if (
       !window.confirm(
-        `Confirm bank transfer of ₦${activeBucket.totalNaira.toLocaleString("en-NG")} (${activeBucket.visitCount} clean${
+        `Confirm payout of ₦${activeBucket.totalNaira.toLocaleString("en-NG")} (${activeBucket.visitCount} clean${
           activeBucket.visitCount === 1 ? "" : "s"
-        }, ${label}) to ${cleanerName} (${bankAccount.bank_name} · ${bankAccount.account_number})?\n\nThis clears them off for this period so they cannot be paid twice.`
+        }, ${label}) to ${destLabel}?\n\nThis clears them off for this period so they cannot be paid twice.`
       )
     ) {
       return;
@@ -133,6 +196,7 @@ export default function PayoutActions({
           cutoff_date: activeBucket.cutoffDate,
           idempotency_key: idemKey,
           reference_note: note.trim() || undefined,
+          ...(directPayout ? { direct_payout: true } : {}),
         }),
       });
       const json = await res.json();
@@ -176,27 +240,119 @@ export default function PayoutActions({
               {bankAccount.account_name}
             </div>
           </div>
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={copyAcct}
-            style={{ padding: "4px 10px", fontSize: 12 }}
-          >
-            {copied ? "Copied ✓" : "Copy bank"}
-          </button>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={copyAcct}
+              style={{ padding: "4px 10px", fontSize: 12 }}
+            >
+              {copied ? "Copied ✓" : "Copy bank"}
+            </button>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => setEditingBank((v) => !v)}
+              style={{ padding: "4px 10px", fontSize: 12 }}
+            >
+              {editingBank ? "Cancel" : "Edit bank"}
+            </button>
+          </div>
         </div>
       ) : (
-        <div className="notice error" style={{ margin: 0, fontSize: 12.5 }}>
-          No bank account saved yet. Ask {cleanerName} to add their bank details in the Pro Portal.
+        <div
+          className={`notice ${isExternal ? "info" : "error"}`}
+          style={{
+            margin: 0,
+            fontSize: 12.5,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 10,
+            flexWrap: "wrap",
+          }}
+        >
+          <span>
+            {isExternal
+              ? `Outside cleaner (${cleanerName}) — add bank account to transfer, or settle via Direct / Cash below.`
+              : `No bank account saved yet for ${cleanerName}. Add bank details here or ask them to update /pro/profile.`}
+          </span>
+          <button
+            type="button"
+            className="ops-quick-btn"
+            onClick={() => setEditingBank((v) => !v)}
+            style={{ fontSize: 12, padding: "4px 10px" }}
+          >
+            {editingBank ? "Hide Form" : "+ Enter Bank Details"}
+          </button>
+        </div>
+      )}
+
+      {editingBank && (
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+            gap: 8,
+            padding: 10,
+            borderRadius: 8,
+            background: "#F8F6FC",
+            border: "1px solid var(--border)",
+            alignItems: "end",
+          }}
+        >
+          <label style={{ display: "grid", gap: 3, fontSize: 12 }}>
+            <span style={{ fontWeight: 600 }}>Bank Name</span>
+            <input
+              type="text"
+              placeholder="e.g. OPay / GTBank"
+              value={bankNameInput}
+              onChange={(e) => setBankNameInput(e.target.value)}
+              style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid var(--border)", fontSize: 13 }}
+            />
+          </label>
+          <label style={{ display: "grid", gap: 3, fontSize: 12 }}>
+            <span style={{ fontWeight: 600 }}>10-Digit Account No.</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={10}
+              placeholder="0123456789"
+              value={acctNoInput}
+              onChange={(e) => setAcctNoInput(e.target.value.replace(/[^\d]/g, "").slice(0, 10))}
+              style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid var(--border)", fontSize: 13 }}
+            />
+          </label>
+          <label style={{ display: "grid", gap: 3, fontSize: 12 }}>
+            <span style={{ fontWeight: 600 }}>Account Holder Name</span>
+            <input
+              type="text"
+              placeholder={cleanerName}
+              value={acctNameInput}
+              onChange={(e) => setAcctNameInput(e.target.value)}
+              style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid var(--border)", fontSize: 13 }}
+            />
+          </label>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={savingBank}
+            onClick={saveBankDetails}
+            style={{ padding: "8px 14px", fontSize: 12.5 }}
+          >
+            {savingBank ? "Saving…" : "Save Bank"}
+          </button>
         </div>
       )}
 
       {unpaidCount > 0 && (
         <>
           <div className="muted" style={{ fontSize: 12 }}>
-            <strong>Step 1:</strong> Transfer{" "}
-            <strong>₦{activeBucket.totalNaira.toLocaleString("en-NG")}</strong> in your bank app.{" "}
-            <strong>Step 2:</strong> Click <strong>Confirm Paid</strong> below to record the receipt.
+            <strong>Step 1:</strong> Pay{" "}
+            <strong>₦{activeBucket.totalNaira.toLocaleString("en-NG")}</strong> to {cleanerName}.{" "}
+            <strong>Step 2:</strong> Click{" "}
+            <strong>{bankAccount ? "Confirm Paid" : isExternal ? "Confirm Direct / Cash Paid" : "Confirm Paid"}</strong>{" "}
+            below to lock the receipt.
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
             <select
@@ -226,17 +382,42 @@ export default function PayoutActions({
                 fontSize: 13,
               }}
             />
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={settle}
-              disabled={busy || !bankAccount || activeBucket.totalNaira <= 0}
-              style={{ padding: "8px 14px", fontSize: 13 }}
-            >
-              {busy
-                ? "Settling…"
-                : `Confirm Paid (₦${activeBucket.totalNaira.toLocaleString("en-NG")})`}
-            </button>
+            {bankAccount && (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => settle(false)}
+                disabled={busy || activeBucket.totalNaira <= 0}
+                style={{ padding: "8px 14px", fontSize: 13 }}
+              >
+                {busy
+                  ? "Settling…"
+                  : `Confirm Paid (₦${activeBucket.totalNaira.toLocaleString("en-NG")})`}
+              </button>
+            )}
+            {isExternal && !bankAccount && (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => settle(true)}
+                disabled={busy || activeBucket.totalNaira <= 0}
+                style={{ padding: "8px 14px", fontSize: 13 }}
+              >
+                {busy
+                  ? "Settling…"
+                  : `Confirm Direct / Cash Paid (₦${activeBucket.totalNaira.toLocaleString("en-NG")})`}
+              </button>
+            )}
+            {!isExternal && !bankAccount && (
+              <button
+                type="button"
+                className="btn-primary"
+                disabled
+                style={{ padding: "8px 14px", fontSize: 13 }}
+              >
+                Save Bank Above to Confirm Paid
+              </button>
+            )}
           </div>
 
           {visibleEarnings.length > 0 && (
@@ -269,7 +450,7 @@ export default function PayoutActions({
                         <th style={{ padding: "7px 10px" }}>Job</th>
                         <th style={{ padding: "7px 10px", textAlign: "right" }}>Clean Fee</th>
                         <th style={{ padding: "7px 10px", textAlign: "right" }}>Supplies</th>
-                        <th style={{ padding: "7px 10px", textAlign: "right" }}>Pro Cut (70%)</th>
+                        <th style={{ padding: "7px 10px", textAlign: "right" }}>Worker Pay</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -343,4 +524,3 @@ export default function PayoutActions({
     </div>
   );
 }
-

@@ -49,9 +49,9 @@ export default async function AdminPayoutsPage({
       who={`${admin.fullName} · ${admin.role}`}
       active="payouts"
       navCounts={navCounts}
-      breadcrumbs={[{ label: "Payouts (70%)" }]}
-      title="Cleanse Pro Payouts (70% Pool)"
-      subtitle="Transfer to saved bank details, confirm payouts, and track cumulative totals & workers paid in every month."
+      breadcrumbs={[{ label: "Payouts" }]}
+      title="Worker Payouts (Cleanse Pros &amp; Outside)"
+      subtitle="Transfer to saved bank details or confirm direct payouts for outside deep-clean workers, and track cumulative monthly totals."
       actions={
         <Link className="ops-quick-btn" href="/admin/jobs">
           Review Jobs &amp; Visits →
@@ -72,8 +72,8 @@ export default async function AdminPayoutsPage({
           <span className="ops-kpi-label">Unpaid Owed Now</span>
           <span className="ops-kpi-value">{nairaAmount(totalUnpaid)}</span>
           <span className="ops-kpi-sub">
-            {cleanersDueList.length} Cleanse {cleanersDueList.length === 1 ? "Pro" : "Pros"} awaiting payout
-            {missingBankDueCount > 0 ? ` · ${missingBankDueCount} missing bank info` : ""}
+            {cleanersDueList.length} {cleanersDueList.length === 1 ? "worker" : "workers"} awaiting payout
+            {missingBankDueCount > 0 ? ` · ${missingBankDueCount} without bank info` : ""}
           </span>
         </Link>
 
@@ -117,7 +117,7 @@ export default async function AdminPayoutsPage({
           <span className="ops-chip-count">{paidSummary.months.length}</span>
         </Link>
         <Link href="/admin/payouts?view=all" prefetch={true} className={`ops-chip ${activeView === "all" ? "is-active" : ""}`}>
-          <span>All Cleanse Pros</span>
+          <span>All Workers</span>
           <span className="ops-chip-count">{overview.cleaners.length}</span>
         </Link>
         <Link
@@ -161,7 +161,7 @@ export default async function AdminPayoutsPage({
                 {paidSummary.months.length === 0 && (
                   <tr>
                     <td colSpan={6} style={{ textAlign: "center", padding: 32, color: "var(--mid-gray)" }}>
-                      No confirmed worker payouts yet. Once you tap Confirm Paid on a Pro, monthly cumulative
+                      No confirmed worker payouts yet. Once you tap Confirm Paid on a worker, monthly cumulative
                       totals appear here.
                     </td>
                   </tr>
@@ -195,16 +195,27 @@ export default async function AdminPayoutsPage({
                     </td>
                     <td>
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                        {m.workers.map((w) => (
-                          <Link
-                            key={w.cleaner_id}
-                            href={`/admin/cleaners/${w.cleaner_id}`}
-                            className="pill neutral"
-                            style={{ textDecoration: "none", fontSize: 11.5 }}
-                          >
-                            {w.cleaner_name} · {nairaAmount(w.amount_naira)}
-                          </Link>
-                        ))}
+                        {m.workers.map((w) => {
+                          const isExt = /^EXT-/i.test(w.cleaner_code);
+                          return isExt ? (
+                            <span
+                              key={w.cleaner_id}
+                              className="pill neutral"
+                              style={{ fontSize: 11.5, background: "#FEF3C7", color: "#92400E" }}
+                            >
+                              {w.cleaner_name} (Outside) · {nairaAmount(w.amount_naira)}
+                            </span>
+                          ) : (
+                            <Link
+                              key={w.cleaner_id}
+                              href={`/admin/cleaners/${w.cleaner_id}`}
+                              className="pill neutral"
+                              style={{ textDecoration: "none", fontSize: 11.5 }}
+                            >
+                              {w.cleaner_name} · {nairaAmount(w.amount_naira)}
+                            </Link>
+                          );
+                        })}
                       </div>
                     </td>
                   </tr>
@@ -223,7 +234,7 @@ export default async function AdminPayoutsPage({
               <Link href="/admin/payouts?view=monthly" style={{ fontWeight: 700 }}>
                 Total Paid by Month
               </Link>{" "}
-              or <strong>All Cleanse Pros</strong> above to view past payouts.
+              or <strong>All Workers</strong> above to view past payouts.
             </div>
           )}
 
@@ -235,8 +246,8 @@ export default async function AdminPayoutsPage({
                 className="card"
                 style={{
                   padding: 18,
-                  borderColor: missingBank ? "#fecaca" : undefined,
-                  background: missingBank ? "#fffdfd" : undefined,
+                  borderColor: missingBank ? (c.is_external ? "#FDE68A" : "#fecaca") : undefined,
+                  background: missingBank ? (c.is_external ? "#FFFDF7" : "#fffdfd") : undefined,
                 }}
               >
                 <div
@@ -251,22 +262,43 @@ export default async function AdminPayoutsPage({
                 >
                   <div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <Link
-                        href={`/admin/cleaners/${c.cleaner_id}`}
-                        style={{
-                          fontWeight: 800,
-                          fontSize: 16,
-                          color: "var(--deep-purple)",
-                          textDecoration: "none",
-                        }}
-                      >
-                        {c.full_name}
-                      </Link>
+                      {c.is_external ? (
+                        <span
+                          style={{
+                            fontWeight: 800,
+                            fontSize: 16,
+                            color: "var(--deep-purple)",
+                          }}
+                        >
+                          {c.full_name}
+                        </span>
+                      ) : (
+                        <Link
+                          href={`/admin/cleaners/${c.cleaner_id}`}
+                          style={{
+                            fontWeight: 800,
+                            fontSize: 16,
+                            color: "var(--deep-purple)",
+                            textDecoration: "none",
+                          }}
+                        >
+                          {c.full_name}
+                        </Link>
+                      )}
                       <span className="pill neutral">{c.cleaner_code}</span>
-                      <StatusBadge status={humanCleanerStatus(c.account_status)} />
-                      {missingBank && (
+                      {c.is_external ? (
+                        <span className="ops-status tone-amber">Outside Cleaner</span>
+                      ) : (
+                        <StatusBadge status={humanCleanerStatus(c.account_status)} />
+                      )}
+                      {missingBank && !c.is_external && (
                         <span className="ops-status tone-red">
-                          Missing Bank Details — ask Pro to update /pro/profile
+                          Missing Bank Details — enter bank below or ask Pro to update /pro/profile
+                        </span>
+                      )}
+                      {missingBank && c.is_external && (
+                        <span className="ops-status tone-amber">
+                          Enter bank details below or confirm Direct / Cash payout
                         </span>
                       )}
                     </div>
@@ -303,6 +335,7 @@ export default async function AdminPayoutsPage({
                 <PayoutActions
                   cleanerId={c.cleaner_id}
                   cleanerName={c.full_name}
+                  isExternal={c.is_external}
                   bankAccount={c.bank_account}
                   unpaidTotalNaira={c.unpaid_total_naira}
                   unpaidCount={c.unpaid_count}
@@ -324,7 +357,7 @@ export default async function AdminPayoutsPage({
               <thead>
                 <tr>
                   <th>Settled At</th>
-                  <th>Cleanse Pro</th>
+                  <th>Worker</th>
                   <th>Period</th>
                   <th>Cleans</th>
                   <th>Amount Paid</th>
@@ -344,11 +377,16 @@ export default async function AdminPayoutsPage({
                   <tr key={p.id}>
                     <td>{lagos(p.settled_at)}</td>
                     <td>
-                      <Link className="ref" href={`/admin/cleaners/${p.cleaner_id}`}>
-                        {p.cleaner_name}
-                      </Link>
+                      {p.is_external ? (
+                        <strong>{p.cleaner_name}</strong>
+                      ) : (
+                        <Link className="ref" href={`/admin/cleaners/${p.cleaner_id}`}>
+                          {p.cleaner_name}
+                        </Link>
+                      )}
                       <div className="muted" style={{ fontSize: 12 }}>
                         {p.cleaner_code}
+                        {p.is_external ? " · Outside" : ""}
                       </div>
                     </td>
                     <td>

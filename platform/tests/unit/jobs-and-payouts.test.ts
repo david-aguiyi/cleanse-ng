@@ -15,6 +15,12 @@ import {
   selectEarningsForSettlement,
   isAddressUnlockedForSlot,
   isAddressUnlockedForTimestamp,
+  isExternalCleanerRecord,
+  normalizeDepositPct,
+  resolveClientPaymentStatus,
+  computeClientPaymentBreakdown,
+  classifyVisitTimelineGroup,
+  compareActiveTimelineItems,
 } from "../../src/domain/job/pricing";
 import { payoutConfig } from "../../src/config";
 import {
@@ -25,6 +31,7 @@ import {
   invoiceSaveSchema,
   invoiceJobStatusSchema,
   updateInvoiceJobCleanersSchema,
+  updateClientPaymentSchema,
   markVisitServedSchema,
   cleanerBankAccountSchema,
   settlePayoutSchema,
@@ -651,4 +658,179 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
     expect(migSql).toContain("invoice_jobs_renewed_from_uidx");
     expect(migSql).toContain("invoice_jobs_auto_renew_due_idx");
   });
+
+  it("identifies outside cleaners cleanly via is_external flag or EXT- cleaner_code prefix", () => {
+    expect(isExternalCleanerRecord(null)).toBe(false);
+    expect(isExternalCleanerRecord({ cleaner_code: "CLN-004", is_external: false })).toBe(false);
+    expect(isExternalCleanerRecord({ cleaner_code: "EXT-001", is_external: false })).toBe(true);
+    expect(isExternalCleanerRecord({ cleaner_code: "ext-012" })).toBe(true);
+    expect(isExternalCleanerRecord({ cleaner_code: "CLN-099", is_external: true })).toBe(true);
+  });
+
+  it("computes 50% / partial deposit paid and remaining balance to request accurately (no reminders)", () => {
+    expect(normalizeDepositPct(undefined, 50)).toBe(50);
+    expect(normalizeDepositPct("50")).toBe(50);
+    expect(normalizeDepositPct(150)).toBe(100);
+    expect(normalizeDepositPct(-10)).toBe(1);
+
+    // Legacy status inference when client_payment_status is unset
+    expect(resolveClientPaymentStatus(undefined, "PENDING", 50)).toBe("UNPAID");
+    expect(resolveClientPaymentStatus(undefined, "TERMINATED", 50)).toBe("UNPAID");
+    expect(resolveClientPaymentStatus(undefined, "ACTIVE", 50)).toBe("DEPOSIT_PAID");
+    expect(resolveClientPaymentStatus(undefined, "ACTIVE", 100)).toBe("FULLY_PAID");
+    expect(resolveClientPaymentStatus(undefined, "ENDED", 50)).toBe("FULLY_PAID");
+
+    // Explicit UNPAID (0%)
+    const unpaid = computeClientPaymentBreakdown({
+      totalNaira: 86000,
+      rawDepositPct: 50,
+      paymentStatus: "UNPAID",
+      jobStatus: "PENDING",
+    });
+    expect(unpaid).toMatchObject({
+      paymentStatus: "UNPAID",
+      amountPaidNaira: 0,
+      balanceDueNaira: 86000,
+      paidPct: 0,
+    });
+
+    // Explicit 50% DEPOSIT_PAID
+    const half = computeClientPaymentBreakdown({
+      totalNaira: 86000,
+      rawDepositPct: 50,
+      paymentStatus: "DEPOSIT_PAID",
+      jobStatus: "ACTIVE",
+    });
+    expect(half).toMatchObject({
+      paymentStatus: "DEPOSIT_PAID",
+      depositPct: 50,
+      amountPaidNaira: 43000,
+      balanceDueNaira: 43000,
+      paidPct: 50,
+    });
+
+    // Odd-naira custom deposit % guarantees amountPaidNaira + balanceDueNaira === totalNaira
+    const customOdd = computeClientPaymentBreakdown({
+      totalNaira: 55555,
+      rawDepositPct: 60,
+      paymentStatus: "DEPOSIT_PAID",
+      jobStatus: "ACTIVE",
+    });
+    expect(customOdd.amountPaidNaira + customOdd.balanceDueNaira).toBe(55555);
+    expect(customOdd.depositPct).toBe(60);
+
+    // Switching a 100% upfront invoice into DEPOSIT_PAID defaults the split to 50%
+    const switchedToHalf = computeClientPaymentBreakdown({
+      totalNaira: 70000,
+      rawDepositPct: 100,
+      paymentStatus: "DEPOSIT_PAID",
+      jobStatus: "ACTIVE",
+    });
+    expect(switchedToHalf.depositPct).toBe(50);
+    expect(switchedToHalf.amountPaidNaira).toBe(35000);
+    expect(switchedToHalf.balanceDueNaira).toBe(35000);
+
+    // Explicit 100% FULLY_PAID
+    const full = computeClientPaymentBreakdown({
+      totalNaira: 86000,
+      rawDepositPct: 50,
+      paymentStatus: "FULLY_PAID",
+      jobStatus: "ACTIVE",
+    });
+    expect(full).toMatchObject({
+      paymentStatus: "FULLY_PAID",
+      amountPaidNaira: 86000,
+      balanceDueNaira: 0,
+      paidPct: 100,
+    });
+  });
+
+  it("classifies and orders Active Serving Timeline items by who is served first", () => {
+    const today = "2026-12-28";
+    expect(classifyVisitTimelineGroup("2026-12-28", today)).toBe("TODAY");
+    expect(classifyVisitTimelineGroup("2026-12-29", today)).toBe("TOMORROW");
+    expect(classifyVisitTimelineGroup("2027-01-03", today)).toBe("THIS_WEEK");
+    expect(classifyVisitTimelineGroup("2027-01-10", today)).toBe("UPCOMING");
+    expect(classifyVisitTimelineGroup("2026-12-25", today)).toBe("NEEDS_SCHEDULE");
+    expect(classifyVisitTimelineGroup(null, today)).toBe("NEEDS_SCHEDULE");
+
+    const items = [
+      { invoiceNumber: "CLN-010", clientName: "Zainab", nextVisitDate: null, nextVisitSlot: null },
+      { invoiceNumber: "CLN-012", clientName: "Bola", nextVisitDate: "2026-12-28", nextVisitSlot: "1pm - 5pm" },
+      { invoiceNumber: "CLN-015", clientName: "Tunde", nextVisitDate: "2026-12-29", nextVisitSlot: "8am - 12pm" },
+      { invoiceNumber: "CLN-011", clientName: "Ada", nextVisitDate: "2026-12-28", nextVisitSlot: "8am - 12pm" },
+    ];
+    const sorted = items.slice().sort((a, b) => compareActiveTimelineItems(a, b, today));
+    expect(sorted.map((x) => x.invoiceNumber)).toEqual([
+      "CLN-011", // Today 8am - 12pm
+      "CLN-012", // Today 1pm - 5pm
+      "CLN-015", // Tomorrow 8am - 12pm
+      "CLN-010", // Needs next date
+    ]);
+  });
+
+  it("validates outside cleaner schemas, direct payouts, payment updates, and migration 0025 SQL", () => {
+    expect(
+      updateClientPaymentSchema.safeParse({ payment_status: "DEPOSIT_PAID", deposit_pct: 50 }).success
+    ).toBe(true);
+    expect(
+      updateClientPaymentSchema.safeParse({ payment_status: "FULLY_PAID" }).success
+    ).toBe(true);
+    expect(
+      updateClientPaymentSchema.safeParse({ payment_status: "INVALID" }).success
+    ).toBe(false);
+
+    expect(
+      updateInvoiceJobCleanersSchema.safeParse({
+        team: [
+          { cleaner_id: null, outside_name: "Chinedu Okafor", custom_pay_naira: 12000 },
+          {
+            cleaner_id: "11111111-1111-4111-8111-111111111111",
+            outside_name: null,
+            custom_pay_naira: 10000,
+          },
+        ],
+      }).success
+    ).toBe(true);
+
+    expect(
+      invoiceSaveSchema.safeParse({
+        num: "CLN-105",
+        data: {
+          client: "Chief Adeyemi",
+          svc: "Deep Cleaning",
+          billing: "oneoff",
+          jobStatus: "ACTIVE",
+          clientPaymentStatus: "DEPOSIT_PAID",
+          cleanerTeam: [
+            { cleaner_id: "__outside_new__", outside_name: "Kunle Outside", pay_naira: 15000 },
+          ],
+          items: [{ d: "4BR Deep Cleaning", a: 90000 }],
+        },
+      }).success
+    ).toBe(true);
+
+    expect(
+      settlePayoutSchema.safeParse({
+        period_key: "all",
+        cutoff_date: "2026-12-28",
+        idempotency_key: "11111111-1111-4111-8111-111111111111",
+        direct_payout: true,
+      }).success
+    ).toBe(true);
+
+    const mig025 = fs.readFileSync(
+      path.resolve(
+        __dirname,
+        "../../supabase/migrations/0025_outside_cleaners_and_partial_payments.sql"
+      ),
+      "utf8"
+    );
+    expect(mig025).toContain("add column if not exists is_external boolean not null default false");
+    expect(mig025).toContain("alter column phone_e164 drop not null");
+    expect(mig025).toContain("add column if not exists client_payment_status text");
+    expect(mig025).toContain("add column if not exists amount_paid_naira bigint");
+    expect(mig025).toContain("add column if not exists balance_due_naira bigint");
+  });
 });
+

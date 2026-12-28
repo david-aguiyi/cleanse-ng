@@ -14,6 +14,7 @@ export const dynamic = "force-dynamic";
 const JOB_FILTER_TABS: Array<{ id: string; label: string }> = [
   { id: "ALL", label: "All Jobs" },
   { id: "ACTIVE", label: "Active" },
+  { id: "BALANCE_DUE", label: "50% Balance Due" },
   { id: "NEEDS_PRO", label: "Needs Pro" },
   { id: "PENDING", label: "Awaiting Payment" },
   { id: "PAUSED", label: "Paused" },
@@ -31,8 +32,11 @@ export default async function AdminJobsPage({
 
   const rawFilter = String(searchParams.status ?? "ALL").toUpperCase();
   const isCustomNeedsPro = rawFilter === "NEEDS_PRO";
+  const isCustomBalanceDue = rawFilter === "BALANCE_DUE";
   const dbStatusFilter =
-    !isCustomNeedsPro && (JOB_STATUSES as readonly string[]).includes(rawFilter)
+    !isCustomNeedsPro &&
+    !isCustomBalanceDue &&
+    (JOB_STATUSES as readonly string[]).includes(rawFilter)
       ? rawFilter
       : isCustomNeedsPro
         ? "ACTIVE"
@@ -49,7 +53,14 @@ export default async function AdminJobsPage({
 
   const visibleJobs = isCustomNeedsPro
     ? jobs.filter((j) => j.status === "ACTIVE" && j.cleaners.length === 0)
-    : jobs;
+    : isCustomBalanceDue
+      ? jobs.filter(
+          (j) =>
+            j.client_payment_status === "DEPOSIT_PAID" &&
+            j.balance_due_naira > 0 &&
+            j.status !== "TERMINATED"
+        )
+      : jobs;
 
   const activeCount = visibleJobs.filter((j) => j.status === "ACTIVE").length;
   const needsProCount = visibleJobs.filter((j) => j.status === "ACTIVE" && j.cleaners.length === 0).length;
@@ -199,6 +210,21 @@ export default async function AdminJobsPage({
                 </td>
                 <td>
                   <StatusBadge status={humanJobStatus(j.status)} />
+                  <div style={{ marginTop: 5 }}>
+                    {j.client_payment_status === "DEPOSIT_PAID" ? (
+                      <span className="ops-status tone-amber" style={{ fontSize: 11 }}>
+                        {j.deposit_pct}% Paid · Bal {nairaAmount(j.balance_due_naira)}
+                      </span>
+                    ) : j.client_payment_status === "FULLY_PAID" ? (
+                      <span className="ops-status tone-green" style={{ fontSize: 11 }}>
+                        100% Paid
+                      </span>
+                    ) : (
+                      <span className="ops-status tone-red" style={{ fontSize: 11 }}>
+                        Unpaid (0%)
+                      </span>
+                    )}
+                  </div>
                   {j.suggested_end && (
                     <div style={{ marginTop: 5 }}>
                       <span className="ops-status tone-amber" style={{ fontSize: 11 }}>
@@ -224,7 +250,22 @@ export default async function AdminJobsPage({
                     <div style={{ display: "grid", gap: 4 }}>
                       {j.cleaners.map((c) => (
                         <div key={c.cleaner_id} style={{ fontSize: 13 }}>
-                          <strong>{c.full_name}</strong>{" "}
+                          <strong>{c.full_name}</strong>
+                          {c.is_external && (
+                            <span
+                              style={{
+                                marginLeft: 5,
+                                padding: "1px 6px",
+                                borderRadius: 999,
+                                fontSize: 10.5,
+                                fontWeight: 700,
+                                background: "#FEF3C7",
+                                color: "#92400E",
+                              }}
+                            >
+                              Outside
+                            </span>
+                          )}{" "}
                           <span className="muted" style={{ fontSize: 11.5 }}>
                             ({nairaAmount(c.per_clean_share_naira)}/clean)
                           </span>
@@ -255,7 +296,7 @@ export default async function AdminJobsPage({
                     Supplies: -{nairaAmount(j.supplies_per_visit_naira)} · Inv {nairaAmount(j.invoice_total_naira)}
                   </div>
                   <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--primary-purple)", marginTop: 2 }}>
-                    70% pool: {nairaAmount(j.cleaner_pool_per_clean_naira)}/clean
+                    Worker pool: {nairaAmount(j.cleaner_pool_per_clean_naira)}/clean
                   </div>
                 </td>
               </tr>

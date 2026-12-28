@@ -17,13 +17,18 @@ import {
   type CanonicalSlot,
 } from "@/domain/invoice/schedule";
 import {
+  CLIENT_PAYMENT_STATUSES,
+  computeClientPaymentBreakdown,
   computeInvoiceJobEconomics,
   computeOrderMargin,
   isAddressUnlockedForSlot,
+  isExternalCleanerRecord,
   isRegularCleaningService,
   JOB_STATUSES,
   splitCleanerPool,
   targetStatusForUnservedVisit,
+  type ClientPaymentBreakdown,
+  type ClientPaymentStatus,
   type JobStatus,
   type OrderMarginBreakdown,
   type VisitStatus,
@@ -61,19 +66,134 @@ interface TeamMemberAssignment {
   custom_pay_naira: number | null;
 }
 
-function extractTeamFromInvoiceData(
+/**
+ * Finds an existing outside/external cleaner (`EXT-XXX`) by case-insensitive name
+ * or creates a new external worker record so they can be assigned to non-routine
+ * cleans and settled in `/admin/payouts` without needing a `/pro` login or phone number.
+ */
+export async function findOrCreateExternalCleaner(rawName: string): Promise<string> {
+  const fullName = String(rawName ?? "").trim().replace(/\s+/g, " ");
+  if (fullName.length < 2 || fullName.length > 120) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "Outside cleaner name must be between 2 and 120 characters.",
+      400
+    );
+  }
+
+  const db = serviceClient();
+  const { data: existingRows, error: listErr } = await db
+    .from("cleaners")
+    .select("id, cleaner_code, full_name")
+    .ilike("cleaner_code", "EXT-%")
+    .limit(500);
+
+  if (listErr) {
+    throw new AppError("INTERNAL_ERROR", "Could not look up outside cleaners.");
+  }
+
+  const targetLower = fullName.toLowerCase();
+  let maxNum = 0;
+  for (const r of (existingRows ?? []) as Array<{ id: string; cleaner_code: string; full_name: string }>) {
+    if (String(r.full_name ?? "").trim().replace(/\s+/g, " ").toLowerCase() === targetLower) {
+      return r.id;
+    }
+    const m = /^EXT-(\d+)$/i.exec(String(r.cleaner_code ?? "").trim());
+    if (m && m[1]) {
+      const n = parseInt(m[1], 10);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const nextNum = maxNum + 1 + attempt;
+    const code = `EXT-${String(nextNum).padStart(3, "0")}`;
+
+    let insRes = await db
+      .from("cleaners")
+      .insert({
+        cleaner_code: code,
+        full_name: fullName,
+        is_external: true,
+        phone_e164: null,
+        account_status: "ACTIVE",
+        availability: "UNAVAILABLE",
+        verified: false,
+        deployment_ready: false,
+      })
+      .select("id")
+      .single();
+
+    if (
+      insRes.error &&
+      (insRes.error.code === "42703" ||
+        insRes.error.code === "23502" ||
+        /is_external|phone_e164/i.test(insRes.error.message ?? ""))
+    ) {
+      // Pre-0025 fallback when `is_external` does not exist yet or `phone_e164` is still NOT NULL.
+      insRes = await db
+        .from("cleaners")
+        .insert({
+          cleaner_code: code,
+          full_name: fullName,
+          phone_e164: `ext:${code.toLowerCase()}:${Date.now().toString(36)}`,
+          account_status: "ACTIVE",
+          availability: "UNAVAILABLE",
+          verified: false,
+          deployment_ready: false,
+        })
+        .select("id")
+        .single();
+    }
+
+    if (!insRes.error && insRes.data?.id) {
+      invalidateAdminCache();
+      return insRes.data.id as string;
+    }
+    if (insRes.error?.code === "23505") continue;
+    throw new AppError("INTERNAL_ERROR", "Could not register outside cleaner.");
+  }
+
+  throw new AppError("INTERNAL_ERROR", "Could not register outside cleaner.");
+}
+
+async function resolveTeamFromInvoiceData(
   data: Record<string, unknown>,
   isRegular: boolean
-): TeamMemberAssignment[] {
+): Promise<{ team: TeamMemberAssignment[]; resolvedOutside: boolean }> {
   const maxCount = isRegular ? 2 : 20;
   const out: TeamMemberAssignment[] = [];
   const seen = new Set<string>();
+  let resolvedOutside = false;
+
+  if (isRegular && Array.isArray(data.cleanerTeam)) {
+    const hasOutside = data.cleanerTeam.some(
+      (raw) =>
+        raw &&
+        typeof raw === "object" &&
+        String((raw as Record<string, unknown>).outside_name ?? "").trim().length > 0
+    );
+    if (hasOutside) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "Outside cleaners can only be assigned to Deep Cleaning and non-routine services.",
+        400
+      );
+    }
+  }
 
   if (!isRegular && Array.isArray(data.cleanerTeam) && data.cleanerTeam.length > 0) {
     for (const raw of data.cleanerTeam) {
       if (!raw || typeof raw !== "object") continue;
       const entry = raw as Record<string, unknown>;
-      const cid = String(entry.cleaner_id ?? "").trim();
+      let cid = String(entry.cleaner_id ?? "").trim();
+      const outsideName = String(entry.outside_name ?? "").trim();
+
+      if ((!UUID.test(cid) || cid === "__outside_new__") && outsideName.length > 0) {
+        cid = await findOrCreateExternalCleaner(outsideName);
+        resolvedOutside = true;
+      }
+
       if (!UUID.test(cid) || seen.has(cid)) continue;
       seen.add(cid);
       const rawPay = entry.pay_naira;
@@ -84,13 +204,13 @@ function extractTeamFromInvoiceData(
       out.push({ cleaner_id: cid, custom_pay_naira: parsedPay });
       if (out.length >= maxCount) break;
     }
-    if (out.length > 0) return out;
+    if (out.length > 0) return { team: out, resolvedOutside };
   }
 
   for (const cid of uniqueCleanUuids(data.cleanerIds, maxCount)) {
     out.push({ cleaner_id: cid, custom_pay_naira: null });
   }
-  return out;
+  return { team: out, resolvedOutside };
 }
 
 function parseStatus(raw: unknown, fallback: JobStatus = "ACTIVE"): JobStatus {
@@ -118,11 +238,12 @@ export interface SelectableCleaner {
   full_name: string;
   account_status: string;
   verified: boolean;
+  is_external: boolean;
 }
 
 /**
- * Lists already-onboarded Cleanse Pros eligible for assignment in the Invoice Maker
- * and Jobs panel (excludes SUSPENDED / FIRED).
+ * Lists onboarded Cleanse Pros (and previously used Outside Cleaners marked `is_external: true`)
+ * eligible for assignment in the Invoice Maker and Jobs panel (excludes SUSPENDED / FIRED).
  */
 export async function listSelectableCleaners(): Promise<SelectableCleaner[]> {
   return cachedAdminRead("admin:selectable-cleaners", async () => {
@@ -137,25 +258,45 @@ export async function listSelectableCleaners(): Promise<SelectableCleaner[]> {
       return [];
     }
     const orderWeight: Record<string, number> = { ACTIVE: 0, ONBOARDING: 1, INACTIVE: 2 };
-    return ((data ?? []) as SelectableCleaner[]).sort(
-      (a, b) =>
-        (orderWeight[a.account_status] ?? 9) - (orderWeight[b.account_status] ?? 9) ||
-        a.full_name.localeCompare(b.full_name)
-    );
+    return ((data ?? []) as Array<Omit<SelectableCleaner, "is_external">>)
+      .map((c) => ({
+        ...c,
+        is_external: isExternalCleanerRecord(c),
+      }))
+      .sort(
+        (a, b) =>
+          Number(a.is_external) - Number(b.is_external) ||
+          (orderWeight[a.account_status] ?? 9) - (orderWeight[b.account_status] ?? 9) ||
+          a.full_name.localeCompare(b.full_name)
+      );
   });
 }
 
-async function validateCleanerIds(ids: string[]): Promise<void> {
+async function validateCleanerIds(
+  ids: string[],
+  options?: { allowExternal?: boolean }
+): Promise<void> {
   if (ids.length === 0) return;
+  const allowExternal = options?.allowExternal ?? true;
   const { data, error } = await serviceClient()
     .from("cleaners")
-    .select("id")
+    .select("id, cleaner_code")
     .in("id", ids);
-  if (error) throw new AppError("INTERNAL_ERROR", "Could not verify assigned Cleanse Pros.");
-  const found = new Set((data ?? []).map((r: { id: string }) => r.id));
+  if (error) throw new AppError("INTERNAL_ERROR", "Could not verify assigned workers.");
+  const byId = new Map(
+    ((data ?? []) as Array<{ id: string; cleaner_code: string }>).map((r) => [r.id, r])
+  );
   for (const id of ids) {
-    if (!found.has(id)) {
-      throw new AppError("VALIDATION_ERROR", "One of the selected Cleanse Pros was not found.");
+    const row = byId.get(id);
+    if (!row) {
+      throw new AppError("VALIDATION_ERROR", "One of the selected workers was not found.");
+    }
+    if (!allowExternal && isExternalCleanerRecord(row)) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "Outside cleaners can only be assigned to Deep Cleaning and non-routine services.",
+        400
+      );
     }
   }
 }
@@ -166,7 +307,19 @@ export function isMissingVariableSuppliesColumnError(
   if (!err) return false;
   return (
     err.code === "42703" ||
-    /supplies_is_fixed|supplies_actual_total_naira|supplies_finalized_at|supplies_notes|uses_custom_pay|custom_pay_naira/i.test(
+    /supplies_is_fixed|supplies_actual_total_naira|supplies_finalized_at|supplies_notes|uses_custom_pay|custom_pay_naira|client_payment_status|deposit_pct|amount_paid_naira|balance_due_naira|deposit_paid_at|fully_paid_at|is_external/i.test(
+      err.message ?? ""
+    )
+  );
+}
+
+export function isMissingPaymentColumnError(
+  err: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!err) return false;
+  return (
+    err.code === "42703" ||
+    /client_payment_status|deposit_pct|amount_paid_naira|balance_due_naira|deposit_paid_at|fully_paid_at/i.test(
       err.message ?? ""
     )
   );
@@ -287,9 +440,7 @@ export async function syncJobFromInvoice(
   let hasSuppliesCols = true;
   let existingRes = await db
     .from("invoice_jobs")
-    .select(
-      "id, status, paused_at, ended_at, terminated_at, status_reason, supplies_is_fixed, supplies_actual_total_naira, supplies_finalized_at, supplies_notes"
-    )
+    .select("*")
     .eq("invoice_id", invoice.id)
     .maybeSingle();
 
@@ -320,13 +471,20 @@ export async function syncJobFromInvoice(
     supplies_actual_total_naira?: number | null;
     supplies_finalized_at?: string | null;
     supplies_notes?: string | null;
+    client_payment_status?: string | null;
+    deposit_pct?: number | null;
+    deposit_paid_at?: string | null;
+    fully_paid_at?: string | null;
   } | null;
 
   const serviceName = resolveServiceName(data);
   const suppliesIsFixed = isRegularCleaningService(serviceName);
-  const teamAssignments = extractTeamFromInvoiceData(data, suppliesIsFixed);
+  const { team: teamAssignments, resolvedOutside } = await resolveTeamFromInvoiceData(
+    data,
+    suppliesIsFixed
+  );
   const cleanerIds = teamAssignments.map((t) => t.cleaner_id);
-  await validateCleanerIds(cleanerIds);
+  await validateCleanerIds(cleanerIds, { allowExternal: !suppliesIsFixed });
 
   const hasCustomPay =
     !suppliesIsFixed && teamAssignments.some((t) => t.custom_pay_naira != null);
@@ -377,6 +535,21 @@ export async function syncJobFromInvoice(
         : existingJob?.terminated_at ?? nowIso
       : null;
 
+  const payBreakdown = computeClientPaymentBreakdown({
+    totalNaira: econ.invoiceTotalNaira,
+    rawDepositPct: data.dep ?? existingJob?.deposit_pct,
+    paymentStatus: data.clientPaymentStatus ?? existingJob?.client_payment_status,
+    jobStatus: nextStatus,
+  });
+  const depositPaidAt =
+    payBreakdown.paymentStatus === "DEPOSIT_PAID" || payBreakdown.paymentStatus === "FULLY_PAID"
+      ? existingJob?.deposit_paid_at ?? nowIso
+      : null;
+  const fullyPaidAt =
+    payBreakdown.paymentStatus === "FULLY_PAID"
+      ? existingJob?.fully_paid_at ?? nowIso
+      : null;
+
   const jobPayload: Record<string, unknown> = {
     invoice_id: invoice.id,
     invoice_number: invoice.invoice_number,
@@ -400,6 +573,12 @@ export async function syncJobFromInvoice(
     price_per_clean_naira: econ.pricePerCleanNaira,
     supplies_per_visit_naira: econ.suppliesPerVisitNaira,
     cleaner_pool_per_clean_naira: econ.cleanerPoolPerCleanNaira,
+    client_payment_status: payBreakdown.paymentStatus,
+    deposit_pct: payBreakdown.depositPct,
+    amount_paid_naira: payBreakdown.amountPaidNaira,
+    balance_due_naira: payBreakdown.balanceDueNaira,
+    deposit_paid_at: depositPaidAt,
+    fully_paid_at: fullyPaidAt,
     ...(hasSuppliesCols
       ? {
           supplies_is_fixed: suppliesIsFixed,
@@ -428,8 +607,26 @@ export async function syncJobFromInvoice(
     .select("id")
     .single();
 
+  if (upsertRes.error && isMissingPaymentColumnError(upsertRes.error)) {
+    delete jobPayload.client_payment_status;
+    delete jobPayload.deposit_pct;
+    delete jobPayload.amount_paid_naira;
+    delete jobPayload.balance_due_naira;
+    delete jobPayload.deposit_paid_at;
+    delete jobPayload.fully_paid_at;
+    upsertRes = await db
+      .from("invoice_jobs")
+      .upsert(jobPayload, { onConflict: "invoice_id" })
+      .select("id")
+      .single();
+  }
+
   if (upsertRes.error && isMissingVariableSuppliesColumnError(upsertRes.error)) {
     delete jobPayload.uses_custom_pay;
+    delete jobPayload.supplies_is_fixed;
+    delete jobPayload.supplies_actual_total_naira;
+    delete jobPayload.supplies_finalized_at;
+    delete jobPayload.supplies_notes;
     upsertRes = await db
       .from("invoice_jobs")
       .upsert(jobPayload, { onConflict: "invoice_id" })
@@ -442,6 +639,26 @@ export async function syncJobFromInvoice(
     throw new AppError("INTERNAL_ERROR", "Could not save operational job record.");
   }
   const jobId = upserted.id as string;
+
+  // Keep invoices.data synchronized with canonical resolved worker UUIDs & clientPaymentStatus.
+  if (resolvedOutside || data.clientPaymentStatus !== payBreakdown.paymentStatus) {
+    await patchInvoiceJsonData(
+      invoice.id,
+      {
+        cleanerIds,
+        clientPaymentStatus: payBreakdown.paymentStatus,
+        ...(suppliesIsFixed
+          ? {}
+          : {
+              cleanerTeam: teamAssignments.map((t) => ({
+                cleaner_id: t.cleaner_id,
+                pay_naira: t.custom_pay_naira,
+              })),
+            }),
+      },
+      admin
+    );
+  }
 
   // Replace cleaner assignments (up to 2 for regular, up to 20 for non-regular).
   await db.from("invoice_job_cleaners").delete().eq("job_id", jobId);
@@ -464,7 +681,7 @@ export async function syncJobFromInvoice(
       );
       jcErr = retry.error;
     }
-    if (jcErr) throw new AppError("INTERNAL_ERROR", "Could not assign Cleanse Pros to job.");
+    if (jcErr) throw new AppError("INTERNAL_ERROR", "Could not assign workers to job.");
   }
 
   // Sync visits while preserving any SERVED history cleanly.
@@ -610,10 +827,15 @@ export interface AdminJobListItem {
   supplies_per_visit_naira: number;
   cleaner_pool_per_clean_naira: number;
   plan_cleaner_cut_naira: number;
+  client_payment_status: ClientPaymentStatus;
+  deposit_pct: number;
+  amount_paid_naira: number;
+  balance_due_naira: number;
   cleaners: Array<{
     cleaner_id: string;
     cleaner_code: string;
     full_name: string;
+    is_external: boolean;
     slot_order: number;
     per_clean_share_naira: number;
   }>;
@@ -645,7 +867,7 @@ async function loadInvoiceJobs(filters?: {
   let query = db
     .from("invoice_jobs")
     .select(
-      "*, invoice_job_cleaners(cleaner_id, slot_order, custom_pay_naira, cleaner:cleaners(cleaner_code, full_name)), invoice_job_visits(id, visit_date, slot, status, cleaner_visit_earnings(amount_naira, payout_id))"
+      "*, invoice:invoices(data), invoice_job_cleaners(cleaner_id, slot_order, custom_pay_naira, cleaner:cleaners(cleaner_code, full_name)), invoice_job_visits(id, visit_date, slot, status, cleaner_visit_earnings(amount_naira, payout_id))"
     )
     .order("invoice_number", { ascending: false })
     .order("updated_at", { ascending: false })
@@ -719,6 +941,13 @@ async function loadInvoiceJobs(filters?: {
     const scheduledFuture = jVisits.filter((v) => v.status === "SCHEDULED" && v.visit_date >= todayIso);
     const earned = earnedByJob.get(j.id) ?? { total: 0, unpaid: 0 };
     const sessions = Math.max(1, Number(j.sessions_count || 1));
+    const invData = ((j.invoice?.data ?? {}) as Record<string, unknown>) || {};
+    const pay = computeClientPaymentBreakdown({
+      totalNaira: Number(j.invoice_total_naira || 0),
+      rawDepositPct: invData.dep ?? j.deposit_pct,
+      paymentStatus: j.client_payment_status ?? invData.clientPaymentStatus,
+      jobStatus: j.status,
+    });
 
     return {
       id: j.id,
@@ -742,10 +971,15 @@ async function loadInvoiceJobs(filters?: {
       supplies_per_visit_naira: Number(j.supplies_per_visit_naira || 0),
       cleaner_pool_per_clean_naira: pool,
       plan_cleaner_cut_naira: pool * sessions,
+      client_payment_status: pay.paymentStatus,
+      deposit_pct: pay.depositPct,
+      amount_paid_naira: pay.amountPaidNaira,
+      balance_due_naira: pay.balanceDueNaira,
       cleaners: assigned.map((c, idx) => ({
         cleaner_id: c.cleaner_id,
         cleaner_code: c.cleaner?.cleaner_code ?? "",
         full_name: c.cleaner?.full_name ?? "Cleanse Pro",
+        is_external: isExternalCleanerRecord(c.cleaner),
         slot_order: c.slot_order,
         per_clean_share_naira:
           c.custom_pay_naira != null
@@ -788,7 +1022,7 @@ export async function getInvoiceJob(jobId: string) {
     db
       .from("invoice_jobs")
       .select(
-        "*, invoice_job_cleaners(cleaner_id, slot_order, custom_pay_naira, cleaner:cleaners(id, cleaner_code, full_name, phone_e164, account_status)), invoice_job_visits(*, cleaner_visit_earnings(id, invoice_visit_id, cleaner_id, amount_naira, share_bps, payout_id, cleaner:cleaners(full_name)))"
+        "*, invoice:invoices(data), invoice_job_cleaners(cleaner_id, slot_order, custom_pay_naira, cleaner:cleaners(id, cleaner_code, full_name, phone_e164, account_status)), invoice_job_visits(*, cleaner_visit_earnings(id, invoice_visit_id, cleaner_id, amount_naira, share_bps, payout_id, cleaner:cleaners(full_name, cleaner_code)))"
       )
       .eq("id", jobId)
       .maybeSingle(),
@@ -860,6 +1094,14 @@ export async function getInvoiceJob(jobId: string) {
     unpaidEarningsNaira,
   });
 
+  const invData = ((job.invoice?.data ?? {}) as Record<string, unknown>) || {};
+  const payment: ClientPaymentBreakdown = computeClientPaymentBreakdown({
+    totalNaira: Number(job.invoice_total_naira || 0),
+    rawDepositPct: invData.dep ?? job.deposit_pct,
+    paymentStatus: job.client_payment_status ?? invData.clientPaymentStatus,
+    jobStatus: job.status,
+  });
+
   return {
     job: {
       ...job,
@@ -869,6 +1111,11 @@ export async function getInvoiceJob(jobId: string) {
       supplies_finalized_at: (job.supplies_finalized_at as string | null) ?? null,
       supplies_notes: (job.supplies_notes as string | null) ?? null,
       plan_cleaner_cut_naira: pool * Math.max(1, Number(job.sessions_count || 1)),
+      client_payment_status: payment.paymentStatus,
+      deposit_pct: payment.depositPct,
+      amount_paid_naira: payment.amountPaidNaira,
+      balance_due_naira: payment.balanceDueNaira,
+      payment,
       margin,
       suggested_end: Boolean(
         job.status === "ACTIVE" &&
@@ -882,6 +1129,7 @@ export async function getInvoiceJob(jobId: string) {
       slot_order: c.slot_order as number,
       cleaner_code: c.cleaner?.cleaner_code ?? "",
       full_name: c.cleaner?.full_name ?? "Cleanse Pro",
+      is_external: isExternalCleanerRecord(c.cleaner),
       phone_e164: c.cleaner?.phone_e164 ?? "",
       account_status: c.cleaner?.account_status ?? "ACTIVE",
       custom_pay_naira: c.custom_pay_naira != null ? Number(c.custom_pay_naira) : null,
@@ -903,6 +1151,7 @@ export async function getInvoiceJob(jobId: string) {
           id: String(e.id),
           cleaner_id: String(e.cleaner_id),
           cleaner_name: e.cleaner?.full_name ?? "Cleanse Pro",
+          is_external: isExternalCleanerRecord(e.cleaner),
           amount_naira: Number(e.amount_naira || 0),
           share_bps: Number(e.share_bps || 10000),
           payout_id: (e.payout_id as string | null) ?? null,
@@ -946,7 +1195,7 @@ export async function updateInvoiceJobStatus(
 
   const { data: job, error } = await db
     .from("invoice_jobs")
-    .select("*")
+    .select("*, invoice:invoices(data)")
     .eq("id", jobId)
     .maybeSingle();
   if (error || !job) throw new AppError("NOT_FOUND", "Job not found.");
@@ -957,13 +1206,19 @@ export async function updateInvoiceJobStatus(
     .eq("job_id", jobId);
 
   let assignedIds: string[] = [];
+  const customPayMap = new Map<string, number>();
   if (nextStatus === "ENDED") {
     const { data: assigned } = await db
       .from("invoice_job_cleaners")
-      .select("cleaner_id")
+      .select("cleaner_id, custom_pay_naira")
       .eq("job_id", jobId)
       .order("slot_order", { ascending: true });
-    assignedIds = (assigned ?? []).map((r: { cleaner_id: string }) => r.cleaner_id);
+    for (const r of (assigned ?? []) as Array<{ cleaner_id: string; custom_pay_naira?: number | null }>) {
+      assignedIds.push(r.cleaner_id);
+      if (r.custom_pay_naira != null) {
+        customPayMap.set(r.cleaner_id, Number(r.custom_pay_naira));
+      }
+    }
   }
 
   for (const v of visits ?? []) {
@@ -1000,10 +1255,12 @@ export async function updateInvoiceJobStatus(
               sessions_count: Number(job.sessions_count || 1),
               materials_by: String(job.materials_by ?? "cleanse"),
               supplies_per_visit_naira: Number(job.supplies_per_visit_naira || 0),
+              uses_custom_pay: Boolean(job.uses_custom_pay) || customPayMap.size > 0,
             },
             v.id as string,
             v.visit_date as string,
-            assignedIds
+            assignedIds,
+            customPayMap.size > 0 ? customPayMap : null
           );
         }
       }
@@ -1025,8 +1282,46 @@ export async function updateInvoiceJobStatus(
   if (nextStatus === "ENDED") patch.ended_at = nowIso;
   if (nextStatus === "TERMINATED") patch.terminated_at = nowIso;
 
-  await db.from("invoice_jobs").update(patch).eq("id", jobId);
-  await patchInvoiceJsonData(job.invoice_id, { jobStatus: nextStatus }, admin);
+  // If activating a previously PENDING quote that was still UNPAID, auto-advance to
+  // DEPOSIT_PAID (when deposit < 100%) or FULLY_PAID (when deposit === 100%).
+  const invData = ((job.invoice?.data ?? {}) as Record<string, unknown>) || {};
+  let autoAdvancedPayment: ClientPaymentStatus | undefined;
+  if (job.status === "PENDING" && nextStatus === "ACTIVE") {
+    const currentPay = String(job.client_payment_status ?? invData.clientPaymentStatus ?? "UNPAID").toUpperCase();
+    if (currentPay === "UNPAID") {
+      const nextPay = computeClientPaymentBreakdown({
+        totalNaira: Number(job.invoice_total_naira || 0),
+        rawDepositPct: invData.dep ?? job.deposit_pct,
+        jobStatus: "ACTIVE",
+      });
+      autoAdvancedPayment = nextPay.paymentStatus;
+      patch.client_payment_status = nextPay.paymentStatus;
+      patch.deposit_pct = nextPay.depositPct;
+      patch.amount_paid_naira = nextPay.amountPaidNaira;
+      patch.balance_due_naira = nextPay.balanceDueNaira;
+      patch.deposit_paid_at = nowIso;
+      if (nextPay.paymentStatus === "FULLY_PAID") patch.fully_paid_at = nowIso;
+    }
+  }
+
+  let updRes = await db.from("invoice_jobs").update(patch).eq("id", jobId);
+  if (updRes.error && isMissingPaymentColumnError(updRes.error)) {
+    delete patch.client_payment_status;
+    delete patch.deposit_pct;
+    delete patch.amount_paid_naira;
+    delete patch.balance_due_naira;
+    delete patch.deposit_paid_at;
+    delete patch.fully_paid_at;
+    await db.from("invoice_jobs").update(patch).eq("id", jobId);
+  }
+  await patchInvoiceJsonData(
+    job.invoice_id,
+    {
+      jobStatus: nextStatus,
+      ...(autoAdvancedPayment ? { clientPaymentStatus: autoAdvancedPayment } : {}),
+    },
+    admin
+  );
 
   await db.from("audit_logs").insert({
     actor_auth_user_id: admin.authUserId,
@@ -1044,7 +1339,11 @@ export async function updateInvoiceJobCleaners(
   jobId: string,
   cleanerIdsRaw: string[],
   admin: AdminContext,
-  teamInput?: Array<{ cleaner_id: string; custom_pay_naira?: number | null }>
+  teamInput?: Array<{
+    cleaner_id?: string | null;
+    outside_name?: string | null;
+    custom_pay_naira?: number | null;
+  }>
 ) {
   if (!UUID.test(jobId)) throw new AppError("NOT_FOUND", "Job not found.");
   const db = serviceClient();
@@ -1061,11 +1360,26 @@ export async function updateInvoiceJobCleaners(
       ? job.supplies_is_fixed
       : isRegularCleaningService(job.service_name);
 
+  if (isRegular && Array.isArray(teamInput)) {
+    const hasOutside = teamInput.some((t) => String(t.outside_name ?? "").trim().length > 0);
+    if (hasOutside) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "Outside cleaners can only be assigned to Deep Cleaning and non-routine services.",
+        400
+      );
+    }
+  }
+
   let team: TeamMemberAssignment[] = [];
   if (!isRegular && Array.isArray(teamInput) && teamInput.length > 0) {
     const seen = new Set<string>();
     for (const item of teamInput) {
-      const cid = String(item.cleaner_id ?? "").trim();
+      let cid = String(item.cleaner_id ?? "").trim();
+      const outsideName = String(item.outside_name ?? "").trim();
+      if ((!UUID.test(cid) || cid === "__outside_new__") && outsideName.length > 0) {
+        cid = await findOrCreateExternalCleaner(outsideName);
+      }
       if (!UUID.test(cid) || seen.has(cid)) continue;
       seen.add(cid);
       const rawPay = item.custom_pay_naira;
@@ -1082,7 +1396,7 @@ export async function updateInvoiceJobCleaners(
   }
 
   const cleanerIds = team.map((t) => t.cleaner_id);
-  await validateCleanerIds(cleanerIds);
+  await validateCleanerIds(cleanerIds, { allowExternal: !isRegular });
 
   const hasCustomPay = !isRegular && team.some((t) => t.custom_pay_naira != null);
   const customPoolTotal = hasCustomPay
@@ -1109,7 +1423,7 @@ export async function updateInvoiceJobCleaners(
       );
       jcErr = retry.error;
     }
-    if (jcErr) throw new AppError("INTERNAL_ERROR", "Could not assign Cleanse Pros to job.");
+    if (jcErr) throw new AppError("INTERNAL_ERROR", "Could not assign workers to job.");
   }
 
   const sessionsCount = Math.max(1, Number(job.sessions_count || 1));
@@ -1174,6 +1488,168 @@ export async function updateInvoiceJobCleaners(
     cleaner_ids: cleanerIds,
     uses_custom_pay: hasCustomPay,
     cleaner_pool_per_clean_naira: econ.cleanerPoolPerCleanNaira,
+  };
+}
+
+/**
+ * Updates client payment state (`UNPAID` 0%, `DEPOSIT_PAID` e.g. 50%, or `FULLY_PAID` 100%)
+ * on an invoice job and syncs `clientPaymentStatus` into `invoices.data` JSONB.
+ * Strictly tracks amount paid & balance left to request — zero automated reminders.
+ */
+export async function updateInvoiceJobPayment(
+  jobId: string,
+  input: { payment_status: ClientPaymentStatus; deposit_pct?: number },
+  admin: AdminContext
+): Promise<ClientPaymentBreakdown & { job_id: string; invoice_id: string }> {
+  if (!UUID.test(jobId)) throw new AppError("NOT_FOUND", "Job not found.");
+  if (!(CLIENT_PAYMENT_STATUSES as readonly string[]).includes(input.payment_status)) {
+    throw new AppError("VALIDATION_ERROR", "Invalid payment status.", 400);
+  }
+
+  const db = serviceClient();
+  const nowIso = new Date().toISOString();
+
+  const { data: job, error } = await db
+    .from("invoice_jobs")
+    .select("*, invoice:invoices(id, total_naira, data)")
+    .eq("id", jobId)
+    .maybeSingle();
+
+  if (error || !job) throw new AppError("NOT_FOUND", "Job not found.");
+
+  const invData = ((job.invoice?.data ?? {}) as Record<string, unknown>) || {};
+  const totalNaira = Number(job.invoice_total_naira ?? job.invoice?.total_naira ?? 0);
+  const breakdown = computeClientPaymentBreakdown({
+    totalNaira,
+    rawDepositPct: input.deposit_pct ?? invData.dep ?? job.deposit_pct,
+    paymentStatus: input.payment_status,
+    jobStatus: job.status,
+  });
+
+  const depositPaidAt =
+    breakdown.paymentStatus === "DEPOSIT_PAID" || breakdown.paymentStatus === "FULLY_PAID"
+      ? (job.deposit_paid_at as string | null) ?? nowIso
+      : null;
+  const fullyPaidAt =
+    breakdown.paymentStatus === "FULLY_PAID"
+      ? (job.fully_paid_at as string | null) ?? nowIso
+      : null;
+
+  const jobPatch: Record<string, unknown> = {
+    client_payment_status: breakdown.paymentStatus,
+    deposit_pct: breakdown.depositPct,
+    amount_paid_naira: breakdown.amountPaidNaira,
+    balance_due_naira: breakdown.balanceDueNaira,
+    deposit_paid_at: depositPaidAt,
+    fully_paid_at: fullyPaidAt,
+    updated_by: admin.adminId,
+    updated_at: nowIso,
+  };
+
+  const { error: updErr } = await db.from("invoice_jobs").update(jobPatch).eq("id", jobId);
+  if (updErr && !isMissingPaymentColumnError(updErr)) {
+    throw new AppError("INTERNAL_ERROR", "Could not update payment status.");
+  }
+
+  await patchInvoiceJsonData(
+    job.invoice_id as string,
+    {
+      clientPaymentStatus: breakdown.paymentStatus,
+      ...(input.deposit_pct ? { dep: input.deposit_pct } : {}),
+    },
+    admin
+  );
+
+  await db.from("audit_logs").insert({
+    actor_auth_user_id: admin.authUserId,
+    action: "invoice_job.payment_updated",
+    entity_type: "invoice_job",
+    entity_id: jobId,
+    after_data: {
+      client_payment_status: breakdown.paymentStatus,
+      deposit_pct: breakdown.depositPct,
+      amount_paid_naira: breakdown.amountPaidNaira,
+      balance_due_naira: breakdown.balanceDueNaira,
+    },
+  });
+
+  invalidateAdminCache();
+  return {
+    job_id: jobId,
+    invoice_id: job.invoice_id as string,
+    ...breakdown,
+  };
+}
+
+/**
+ * Updates client payment state directly by `invoiceId` (used for 1-click "Mark 100% Paid"
+ * from `/admin/invoices`), syncing a job row first if the invoice had not been synced yet.
+ */
+export async function updateInvoicePaymentByInvoiceId(
+  invoiceId: string,
+  input: { payment_status: ClientPaymentStatus; deposit_pct?: number },
+  admin: AdminContext
+): Promise<ClientPaymentBreakdown & { job_id: string | null; invoice_id: string }> {
+  if (!UUID.test(invoiceId)) throw new AppError("NOT_FOUND", "Invoice not found.");
+  const db = serviceClient();
+
+  const { data: existingJob } = await db
+    .from("invoice_jobs")
+    .select("id")
+    .eq("invoice_id", invoiceId)
+    .maybeSingle();
+
+  if (existingJob?.id) {
+    return updateInvoiceJobPayment(existingJob.id as string, input, admin);
+  }
+
+  const { data: inv, error: invErr } = await db
+    .from("invoices")
+    .select("id, invoice_number, total_naira, data")
+    .eq("id", invoiceId)
+    .maybeSingle();
+
+  if (invErr || !inv) throw new AppError("NOT_FOUND", "Invoice not found.");
+  const rawData = ((inv.data ?? {}) as Record<string, unknown>) || {};
+
+  const synced = await syncJobFromInvoice(
+    {
+      id: inv.id as string,
+      invoice_number: inv.invoice_number as string,
+      total_naira: Number(inv.total_naira || 0),
+    },
+    {
+      ...rawData,
+      clientPaymentStatus: input.payment_status,
+      ...(input.deposit_pct ? { dep: input.deposit_pct } : {}),
+    },
+    admin
+  );
+
+  if (synced.jobId) {
+    return updateInvoiceJobPayment(synced.jobId, input, admin);
+  }
+
+  const breakdown = computeClientPaymentBreakdown({
+    totalNaira: Number(inv.total_naira || 0),
+    rawDepositPct: input.deposit_pct ?? rawData.dep,
+    paymentStatus: input.payment_status,
+    jobStatus: typeof rawData.jobStatus === "string" ? rawData.jobStatus : "ACTIVE",
+  });
+
+  await patchInvoiceJsonData(
+    invoiceId,
+    {
+      clientPaymentStatus: breakdown.paymentStatus,
+      ...(input.deposit_pct ? { dep: input.deposit_pct } : {}),
+    },
+    admin
+  );
+  invalidateAdminCache();
+  return {
+    job_id: null,
+    invoice_id: invoiceId,
+    ...breakdown,
   };
 }
 

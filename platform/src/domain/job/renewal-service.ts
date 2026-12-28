@@ -94,6 +94,10 @@ export async function renewInvoiceJobForNextMonth(
 
   const assignedIds = (cleanersRes.data ?? []).map((r: { cleaner_id: string }) => r.cleaner_id);
   const nextStatus: "ACTIVE" | "PENDING" = options.status === "ACTIVE" ? "ACTIVE" : "PENDING";
+  const depNum = Number(rawData.dep);
+  const depPct = Number.isFinite(depNum) && depNum > 0 ? Math.min(100, Math.round(depNum)) : 50;
+  const nextClientPaymentStatus =
+    nextStatus === "PENDING" ? "UNPAID" : depPct < 100 ? "DEPOSIT_PAID" : "FULLY_PAID";
 
   const nextInvoiceData = {
     ...rawData,
@@ -109,6 +113,7 @@ export async function renewInvoiceJobForNextMonth(
     reserveCalendar: rawData.reserveCalendar !== false,
     cleanerIds: assignedIds.length > 0 ? assignedIds : Array.isArray(rawData.cleanerIds) ? rawData.cleanerIds : [],
     jobStatus: nextStatus,
+    clientPaymentStatus: nextClientPaymentStatus,
   };
 
   // Creates the next sequential CLN-XXX invoice & automatically computes Revenue,

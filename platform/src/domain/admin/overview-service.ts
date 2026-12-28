@@ -293,7 +293,8 @@ async function loadAdminOverviewData(): Promise<AdminOverviewData> {
     db
       .from("cleaners")
       .select("id", { count: "exact", head: true })
-      .eq("account_status", "ACTIVE"),
+      .eq("account_status", "ACTIVE")
+      .not("cleaner_code", "ilike", "EXT-%"),
     db
       .from("cleaner_onboardings")
       .select("id, full_name, preferred_zone, nin_verified, guarantor_called, status")
@@ -322,6 +323,7 @@ async function loadAdminOverviewData(): Promise<AdminOverviewData> {
     db
       .from("cleaners")
       .select("created_at")
+      .not("cleaner_code", "ilike", "EXT-%")
       .order("created_at", { ascending: false })
       .limit(400),
   ]);
@@ -482,14 +484,19 @@ async function loadAdminOverviewData(): Promise<AdminOverviewData> {
 
   for (const [cid, info] of unpaidByPro.entries()) {
     if (info.total > 0 && !bankSet.has(cid)) {
+      const isExt = /^EXT-/i.test(info.code);
       attention.push({
         id: `bank-${cid}`,
         kind: "PAYOUT_MISSING_BANK",
-        tone: "red",
-        title: `Missing bank details · ${info.name}`,
-        detail: `${info.code} has ₦${info.total.toLocaleString("en-NG")} owed — ask them to add bank details on /pro/profile.`,
-        href: `/admin/cleaners/${cid}`,
-        cta: "Open Pro Profile →",
+        tone: isExt ? "amber" : "red",
+        title: isExt
+          ? `Settle outside cleaner · ${info.name}`
+          : `Missing bank details · ${info.name}`,
+        detail: isExt
+          ? `${info.code} (Outside Cleaner) has ₦${info.total.toLocaleString("en-NG")} owed — add bank details or confirm direct payout.`
+          : `${info.code} has ₦${info.total.toLocaleString("en-NG")} owed — ask them to add bank details on /pro/profile.`,
+        href: isExt ? "/admin/payouts?view=due" : `/admin/cleaners/${cid}`,
+        cta: isExt ? "Open Payouts Desk →" : "Open Pro Profile →",
       });
     }
   }

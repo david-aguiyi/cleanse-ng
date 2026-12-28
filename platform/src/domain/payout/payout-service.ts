@@ -230,6 +230,7 @@ export interface OperatorCleanerPayoutRow {
   cleaner_id: string;
   cleaner_code: string;
   full_name: string;
+  is_external: boolean;
   account_status: string;
   bank_account: CleanerBankAccount | null;
   unpaid_total_naira: number;
@@ -243,7 +244,14 @@ export async function listOperatorPayoutsOverview(): Promise<{
   schemaReady: boolean;
   todayIso: string;
   cleaners: OperatorCleanerPayoutRow[];
-  recentPayouts: Array<PayoutReceipt & { cleaner_id: string; cleaner_name: string; cleaner_code: string }>;
+  recentPayouts: Array<
+    PayoutReceipt & {
+      cleaner_id: string;
+      cleaner_name: string;
+      cleaner_code: string;
+      is_external: boolean;
+    }
+  >;
   paidSummary: PaidOverviewSummary;
 }> {
   return cachedAdminRead("admin:payouts-overview", loadOperatorPayoutsOverview);
@@ -253,7 +261,14 @@ async function loadOperatorPayoutsOverview(): Promise<{
   schemaReady: boolean;
   todayIso: string;
   cleaners: OperatorCleanerPayoutRow[];
-  recentPayouts: Array<PayoutReceipt & { cleaner_id: string; cleaner_name: string; cleaner_code: string }>;
+  recentPayouts: Array<
+    PayoutReceipt & {
+      cleaner_id: string;
+      cleaner_name: string;
+      cleaner_code: string;
+      is_external: boolean;
+    }
+  >;
   paidSummary: PaidOverviewSummary;
 }> {
   const db = serviceClient();
@@ -323,7 +338,12 @@ async function loadOperatorPayoutsOverview(): Promise<{
 
   const lastPayoutByCleaner = new Map<string, PayoutReceipt>();
   const recentPayouts: Array<
-    PayoutReceipt & { cleaner_id: string; cleaner_name: string; cleaner_code: string }
+    PayoutReceipt & {
+      cleaner_id: string;
+      cleaner_name: string;
+      cleaner_code: string;
+      is_external: boolean;
+    }
   > = [];
 
   for (const p of (payoutsRes.data ?? []) as Array<Record<string, any>>) {
@@ -343,11 +363,13 @@ async function loadOperatorPayoutsOverview(): Promise<{
       lastPayoutByCleaner.set(p.cleaner_id, receipt);
     }
     const meta = cleanerMeta.get(p.cleaner_id);
+    const code = meta?.cleaner_code ?? "";
     recentPayouts.push({
       ...receipt,
       cleaner_id: p.cleaner_id,
       cleaner_name: meta?.full_name ?? "Cleanse Pro",
-      cleaner_code: meta?.cleaner_code ?? "",
+      cleaner_code: code,
+      is_external: /^EXT-/i.test(code),
     });
   }
 
@@ -357,10 +379,12 @@ async function loadOperatorPayoutsOverview(): Promise<{
     .map((c) => {
       const unpaidRows = unpaidByCleaner.get(c.id) ?? [];
       const unpaidTotal = unpaidRows.reduce((s, r) => s + r.amount_naira, 0);
+      const isExt = /^EXT-/i.test(c.cleaner_code);
       return {
         cleaner_id: c.id,
         cleaner_code: c.cleaner_code,
         full_name: c.full_name,
+        is_external: isExt,
         account_status: c.account_status,
         bank_account: bankByCleaner.get(c.id) ?? null,
         unpaid_total_naira: unpaidTotal,
@@ -370,6 +394,7 @@ async function loadOperatorPayoutsOverview(): Promise<{
         last_payout: lastPayoutByCleaner.get(c.id) ?? null,
       };
     })
+    .filter((r) => !r.is_external || r.unpaid_total_naira > 0 || r.last_payout !== null || r.bank_account !== null)
     .sort((a, b) => b.unpaid_total_naira - a.unpaid_total_naira || a.full_name.localeCompare(b.full_name));
 
   return {
@@ -414,16 +439,15 @@ function toSettleResult(
 }
 
 /**
- * Fallback used only while the unpatched 0015 `settle_cleaner_payout` SQL RPC
- * fails with 42702 (ambiguous `payout_id` OUT column) before migration 0016 is
- * executed in Supabase. Uses idempotency_key uniqueness + `.is("payout_id", null)`
- * conditional update so rows cannot be double-paid.
+ * Fallback used when the unpatched 0015 `settle_cleaner_payout` SQL RPC fails with 42702
+ * OR when settling an Outside Cleaner (`EXT-XXX`) directly/cash without stored NUBAN bank details.
+ * Uses idempotency_key uniqueness + `.is("payout_id", null)` conditional update so rows cannot be double-paid.
  */
 async function settleCleanerPayoutFallback(
   db: ReturnType<typeof serviceClient>,
   cleanerId: string,
   admin: AdminContext,
-  input: SettlePayoutInput
+  input: SettlePayoutInput & { direct_payout?: boolean }
 ) {
   const { data: existingPayout } = await db
     .from("cleaner_payouts")
@@ -438,7 +462,7 @@ async function settleCleanerPayoutFallback(
   }
 
   const [{ data: cleaner, error: cleanerErr }, { data: bank, error: bankErr }] = await Promise.all([
-    db.from("cleaners").select("id").eq("id", cleanerId).maybeSingle(),
+    db.from("cleaners").select("id, cleaner_code, full_name").eq("id", cleanerId).maybeSingle(),
     db
       .from("cleaner_bank_accounts")
       .select("bank_name, account_number, account_name")
@@ -447,12 +471,26 @@ async function settleCleanerPayoutFallback(
   ]);
 
   if (cleanerErr) throw new AppError("INTERNAL_ERROR", "Could not confirm payout.");
-  if (!cleaner) throw new AppError("CLEANER_NOT_FOUND", "Cleanse Pro not found.");
+  if (!cleaner) throw new AppError("CLEANER_NOT_FOUND", "Worker not found.");
   if (bankErr) throw new AppError("INTERNAL_ERROR", "Could not confirm payout.");
-  if (!bank) {
+
+  const isExt = /^EXT-/i.test(String(cleaner.cleaner_code ?? ""));
+  const resolvedBank = bank
+    ? bank
+    : isExt && input.direct_payout
+      ? {
+          bank_name: "Direct / Cash",
+          account_number: "DIRECT",
+          account_name: String(cleaner.full_name || "Outside Cleaner"),
+        }
+      : null;
+
+  if (!resolvedBank) {
     throw new AppError(
       "VALIDATION_ERROR",
-      "This Cleanse Pro has not saved their bank account details in /pro yet."
+      isExt
+        ? "Add bank details for this outside cleaner or tick Direct / Cash Payout first."
+        : "This Cleanse Pro has not saved their bank account details in /pro yet."
     );
   }
 
@@ -494,9 +532,9 @@ async function settleCleanerPayoutFallback(
       cutoff_date: input.cutoff_date,
       total_amount_naira: candidateTotal,
       earning_count: candidateIds.length,
-      bank_name: bank.bank_name,
-      account_number: bank.account_number,
-      account_name: bank.account_name,
+      bank_name: resolvedBank.bank_name,
+      account_number: resolvedBank.account_number,
+      account_name: resolvedBank.account_name,
       reference_note: trimmedNote,
       idempotency_key: input.idempotency_key,
       settled_by_admin_id: admin.adminId,
@@ -572,16 +610,38 @@ async function settleCleanerPayoutFallback(
 }
 
 /**
- * Atomically marks a Cleanse Pro's unpaid served visits through `cutoff_date` as PAID,
- * locking them onto an immutable `cleaner_payouts` receipt so they can never be paid twice.
+ * Atomically marks a Cleanse Pro's (or Outside Cleaner's) unpaid served visits through `cutoff_date`
+ * as PAID, locking them onto an immutable `cleaner_payouts` receipt so they can never be paid twice.
  */
 export async function settleCleanerPayout(
   cleanerId: string,
   admin: AdminContext,
-  input: SettlePayoutInput
+  input: SettlePayoutInput & { direct_payout?: boolean }
 ) {
   if (!UUID.test(cleanerId)) throw new AppError("CLEANER_NOT_FOUND", "Cleaner not found.");
   const db = serviceClient();
+
+  if (input.direct_payout) {
+    const row = await settleCleanerPayoutFallback(db, cleanerId, admin, input);
+    if (!row.already_settled) {
+      await db.from("audit_logs").insert({
+        actor_auth_user_id: admin.authUserId,
+        action: "cleaner.payout_settled",
+        entity_type: "cleaner",
+        entity_id: cleanerId,
+        after_data: {
+          payout_id: row.payout_id,
+          period_key: row.period_key,
+          cutoff_date: row.cutoff_date,
+          total_amount_naira: Number(row.total_amount_naira),
+          earning_count: row.earning_count,
+          direct_payout: true,
+        },
+      });
+    }
+    invalidateAdminCache();
+    return row;
+  }
 
   const { data, error } = await db.rpc("settle_cleaner_payout", {
     p_cleaner_id: cleanerId,
@@ -605,11 +665,11 @@ export async function settleCleanerPayout(
     if (/BANK_ACCOUNT_MISSING/i.test(msg)) {
       throw new AppError(
         "VALIDATION_ERROR",
-        "This Cleanse Pro has not saved their bank account details in /pro yet."
+        "Bank details are missing. Save bank details first (or use Direct / Cash Payout for outside cleaners)."
       );
     }
     if (/CLEANER_NOT_FOUND/i.test(msg)) {
-      throw new AppError("CLEANER_NOT_FOUND", "Cleanse Pro not found.");
+      throw new AppError("CLEANER_NOT_FOUND", "Worker not found.");
     }
     if (isMissingJobSchemaError(error)) {
       throw new AppError("INTERNAL_ERROR", "Run migration 0015_jobs_and_payouts.sql first.");

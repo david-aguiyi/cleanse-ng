@@ -407,3 +407,168 @@ export function isAddressUnlockedForTimestamp(
   };
 }
 
+// ---------------------------------------------------------------------------
+// Outside Cleaners, 50% Partial Payment Tracking & Serving Timeline Helpers
+// ---------------------------------------------------------------------------
+
+export function isExternalCleanerRecord(
+  cleaner: { is_external?: boolean | null; cleaner_code?: string | null } | null | undefined
+): boolean {
+  if (!cleaner) return false;
+  return Boolean(cleaner.is_external) || /^EXT-/i.test(String(cleaner.cleaner_code ?? "").trim());
+}
+
+export const CLIENT_PAYMENT_STATUSES = ["UNPAID", "DEPOSIT_PAID", "FULLY_PAID"] as const;
+export type ClientPaymentStatus = (typeof CLIENT_PAYMENT_STATUSES)[number];
+
+export interface ClientPaymentBreakdown {
+  paymentStatus: ClientPaymentStatus;
+  depositPct: number;
+  totalNaira: number;
+  amountPaidNaira: number;
+  balanceDueNaira: number;
+  paidPct: number;
+}
+
+export function normalizeDepositPct(rawDepositPct: unknown, fallback = 50): number {
+  if (rawDepositPct === null || rawDepositPct === undefined || rawDepositPct === "") {
+    return fallback;
+  }
+  const n = Number(rawDepositPct);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(1, Math.min(100, Math.round(n)));
+}
+
+export function resolveClientPaymentStatus(
+  rawPaymentStatus: unknown,
+  jobStatus?: string | null,
+  depositPct = 50
+): ClientPaymentStatus {
+  const up = String(rawPaymentStatus ?? "").trim().toUpperCase();
+  if ((CLIENT_PAYMENT_STATUSES as readonly string[]).includes(up)) {
+    return up as ClientPaymentStatus;
+  }
+  const js = String(jobStatus ?? "ACTIVE").trim().toUpperCase();
+  if (js === "PENDING" || js === "TERMINATED") return "UNPAID";
+  if (js === "ENDED") return "FULLY_PAID";
+  return depositPct < 100 ? "DEPOSIT_PAID" : "FULLY_PAID";
+}
+
+/**
+ * Calculates exact Naira paid so far and remaining balance left to request from the client
+ * across the 3 explicit states (`UNPAID`, `DEPOSIT_PAID`, `FULLY_PAID`) with zero reminders.
+ */
+export function computeClientPaymentBreakdown(input: {
+  totalNaira: number;
+  rawDepositPct?: unknown;
+  paymentStatus?: unknown;
+  jobStatus?: string | null;
+}): ClientPaymentBreakdown {
+  const totalNaira = Math.max(0, Math.round(Number(input.totalNaira) || 0));
+  const rawDep = normalizeDepositPct(input.rawDepositPct, 50);
+  const paymentStatus = resolveClientPaymentStatus(input.paymentStatus, input.jobStatus, rawDep);
+
+  if (paymentStatus === "UNPAID") {
+    return {
+      paymentStatus: "UNPAID",
+      depositPct: rawDep,
+      totalNaira,
+      amountPaidNaira: 0,
+      balanceDueNaira: totalNaira,
+      paidPct: 0,
+    };
+  }
+
+  if (paymentStatus === "FULLY_PAID") {
+    return {
+      paymentStatus: "FULLY_PAID",
+      depositPct: rawDep,
+      totalNaira,
+      amountPaidNaira: totalNaira,
+      balanceDueNaira: 0,
+      paidPct: 100,
+    };
+  }
+
+  // DEPOSIT_PAID: if the invoice deposit % was 100 (full upfront) and operator explicitly
+  // switched it to Deposit Paid (50%), compute 50%; otherwise honour the invoice deposit %.
+  const effectivePct = rawDep >= 1 && rawDep < 100 ? rawDep : 50;
+  const amountPaidNaira = Math.round((totalNaira * effectivePct) / 100);
+  const balanceDueNaira = Math.max(0, totalNaira - amountPaidNaira);
+
+  return {
+    paymentStatus: "DEPOSIT_PAID",
+    depositPct: effectivePct,
+    totalNaira,
+    amountPaidNaira,
+    balanceDueNaira,
+    paidPct: effectivePct,
+  };
+}
+
+export type TimelineGroupKey = "TODAY" | "TOMORROW" | "THIS_WEEK" | "UPCOMING" | "NEEDS_SCHEDULE";
+
+export function addDaysIsoDate(isoDate: string, days: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!m) return isoDate;
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+export function classifyVisitTimelineGroup(
+  nextVisitDate: string | null | undefined,
+  todayIso: string
+): TimelineGroupKey {
+  if (!nextVisitDate || !/^\d{4}-\d{2}-\d{2}$/.test(nextVisitDate) || nextVisitDate < todayIso) {
+    return "NEEDS_SCHEDULE";
+  }
+  if (nextVisitDate === todayIso) return "TODAY";
+  if (nextVisitDate === addDaysIsoDate(todayIso, 1)) return "TOMORROW";
+  if (nextVisitDate <= addDaysIsoDate(todayIso, 7)) return "THIS_WEEK";
+  return "UPCOMING";
+}
+
+export function slotChronologicalRank(slot: string | null | undefined): number {
+  const s = String(slot ?? "").trim().toLowerCase();
+  if (s === "8am - 12pm" || s === "8am - 11am") return 1;
+  if (s === "11am - 2pm") return 2;
+  if (s === "1pm - 5pm" || s === "2pm - 5pm") return 3;
+  return 9;
+}
+
+export interface TimelineSortableItem {
+  nextVisitDate?: string | null;
+  nextVisitSlot?: string | null;
+  clientName?: string | null;
+  invoiceNumber?: string | null;
+}
+
+export function compareActiveTimelineItems(
+  a: TimelineSortableItem,
+  b: TimelineSortableItem,
+  todayIso: string
+): number {
+  const aValid = Boolean(a.nextVisitDate && a.nextVisitDate >= todayIso);
+  const bValid = Boolean(b.nextVisitDate && b.nextVisitDate >= todayIso);
+  if (aValid && !bValid) return -1;
+  if (!aValid && bValid) return 1;
+
+  if (aValid && bValid) {
+    const dateCmp = String(a.nextVisitDate).localeCompare(String(b.nextVisitDate));
+    if (dateCmp !== 0) return dateCmp;
+    const slotCmp = slotChronologicalRank(a.nextVisitSlot) - slotChronologicalRank(b.nextVisitSlot);
+    if (slotCmp !== 0) return slotCmp;
+  }
+
+  const nameCmp = String(a.clientName ?? "").localeCompare(String(b.clientName ?? ""), undefined, {
+    sensitivity: "base",
+  });
+  if (nameCmp !== 0) return nameCmp;
+
+  return String(b.invoiceNumber ?? "").localeCompare(String(a.invoiceNumber ?? ""), undefined, {
+    numeric: true,
+    sensitivity: "base",
+  });
+}
+
+

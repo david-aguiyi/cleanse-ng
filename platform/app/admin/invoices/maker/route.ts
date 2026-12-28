@@ -48,7 +48,9 @@ export async function GET(req: NextRequest) {
     bookedSlots?: Record<string, string[]>;
     cleaners?: typeof cleaners;
     jobStatus?: string;
+    clientPaymentStatus?: string;
     cleanerIds?: string[];
+    cleanerTeam?: Array<{ cleaner_id: string; pay_naira: number | null }>;
   } = {
     id: null,
     num: null,
@@ -63,22 +65,43 @@ export async function GET(req: NextRequest) {
     try {
       const inv = await getInvoice(id);
       let jobStatus: string | undefined;
+      let clientPaymentStatus: string | undefined;
       let cleanerIds: string[] | undefined;
+      let cleanerTeam: Array<{ cleaner_id: string; pay_naira: number | null }> | undefined;
 
       const { data: jobRow, error: jobErr } = await serviceClient()
         .from("invoice_jobs")
-        .select("id, status")
+        .select("*")
         .eq("invoice_id", inv.id)
         .maybeSingle();
 
       if (!jobErr && !isMissingJobSchemaError(jobErr) && jobRow) {
         jobStatus = String(jobRow.status);
-        const { data: links } = await serviceClient()
+        if (typeof (jobRow as Record<string, unknown>).client_payment_status === "string") {
+          clientPaymentStatus = String((jobRow as Record<string, unknown>).client_payment_status);
+        }
+        let linksRes = await serviceClient()
           .from("invoice_job_cleaners")
-          .select("cleaner_id, slot_order")
+          .select("cleaner_id, slot_order, custom_pay_naira")
           .eq("job_id", jobRow.id)
           .order("slot_order", { ascending: true });
-        cleanerIds = (links ?? []).map((l: { cleaner_id: string }) => l.cleaner_id);
+        if (linksRes.error) {
+          linksRes = (await serviceClient()
+            .from("invoice_job_cleaners")
+            .select("cleaner_id, slot_order")
+            .eq("job_id", jobRow.id)
+            .order("slot_order", { ascending: true })) as typeof linksRes;
+        }
+        const rawLinks = (linksRes.data ?? []) as Array<{
+          cleaner_id: string;
+          slot_order: number;
+          custom_pay_naira?: number | null;
+        }>;
+        cleanerIds = rawLinks.map((l) => l.cleaner_id);
+        cleanerTeam = rawLinks.map((l) => ({
+          cleaner_id: l.cleaner_id,
+          pay_naira: l.custom_pay_naira != null ? Number(l.custom_pay_naira) : null,
+        }));
       }
 
       boot = {
@@ -89,7 +112,9 @@ export async function GET(req: NextRequest) {
         bookedSlots: availability.slots,
         cleaners,
         jobStatus,
+        clientPaymentStatus,
         cleanerIds,
+        cleanerTeam,
       };
     } catch (err) {
       if (err instanceof AppError && err.code === "INVOICE_NOT_FOUND") {
