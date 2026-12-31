@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   computeInvoiceJobEconomics,
+  computeOrderMargin,
   JOB_STATUSES,
   splitCleanerPool,
   type ClientPaymentStatus,
@@ -60,6 +61,7 @@ interface Props {
   depositPct: number;
   amountPaidNaira: number;
   balanceDueNaira: number;
+  waivedBalanceNaira: number;
   propertyBedrooms: number;
   suppliesIsFixed: boolean;
   suppliesActualTotalNaira: number | null;
@@ -111,6 +113,7 @@ export default function ManageInvoiceJob({
   depositPct,
   amountPaidNaira,
   balanceDueNaira,
+  waivedBalanceNaira,
   propertyBedrooms,
   suppliesIsFixed,
   suppliesActualTotalNaira,
@@ -129,7 +132,9 @@ export default function ManageInvoiceJob({
   const savedExternalCleaners = selectableCleaners.filter((c) => Boolean(c.is_external));
 
   const [cleaner1, setCleaner1] = useState(assignedCleaners[0]?.cleaner_id ?? "");
+  const [outsideName1, setOutsideName1] = useState("");
   const [cleaner2, setCleaner2] = useState(assignedCleaners[1]?.cleaner_id ?? "");
+  const [outsideName2, setOutsideName2] = useState("");
   const [customTeam, setCustomTeam] = useState<
     Array<{ cleaner_id: string; outside_name: string; pay: string }>
   >(() =>
@@ -236,14 +241,25 @@ export default function ManageInvoiceJob({
       (m.cleaner_id === "__outside_new__" && m.outside_name.trim().length > 0)
   );
 
+  const regularSlots = [
+    { id: cleaner1, outside: outsideName1 },
+    { id: cleaner2, outside: outsideName2 },
+  ].filter(
+    (s) =>
+      (s.id && s.id !== "__outside_new__") ||
+      (s.id === "__outside_new__" && s.outside.trim().length > 0)
+  );
+
   const selectedIds = suppliesIsFixed
-    ? [cleaner1, cleaner2].filter((x, i, a) => Boolean(x) && a.indexOf(x) === i)
+    ? [cleaner1, cleaner2]
+        .filter((x) => Boolean(x) && x !== "__outside_new__")
+        .filter((x, i, a) => a.indexOf(x) === i)
     : customTeam
         .map((m) => (m.cleaner_id === "__outside_new__" ? "" : m.cleaner_id))
         .filter((x, i, a) => Boolean(x) && a.indexOf(x) === i);
   const previewSplits = splitCleanerPool(
     cleanerPoolPerClean,
-    suppliesIsFixed ? selectedIds.length : activeCustomRows.length
+    suppliesIsFixed ? regularSlots.length : activeCustomRows.length
   );
 
   async function updatePaymentStatus(nextPayStatus: ClientPaymentStatus) {
@@ -278,7 +294,16 @@ export default function ManageInvoiceJob({
   }
 
   async function saveCleaners() {
-    if (!suppliesIsFixed) {
+    if (suppliesIsFixed) {
+      if (cleaner1 === "__outside_new__" && outsideName1.trim().length < 2) {
+        setError("Enter at least 2 characters for Primary Outside Cleaner name.");
+        return;
+      }
+      if (cleaner2 === "__outside_new__" && outsideName2.trim().length < 2) {
+        setError("Enter at least 2 characters for Second Outside Cleaner name.");
+        return;
+      }
+    } else {
       for (let i = 0; i < customTeam.length; i += 1) {
         const m = customTeam[i];
         if (m && m.cleaner_id === "__outside_new__" && m.outside_name.trim().length < 2) {
@@ -293,7 +318,14 @@ export default function ManageInvoiceJob({
     setNotice(null);
     try {
       const payload = suppliesIsFixed
-        ? { cleaner_ids: selectedIds }
+        ? {
+            cleaner_ids: selectedIds,
+            team: regularSlots.map((s) => ({
+              cleaner_id: s.id === "__outside_new__" ? null : s.id,
+              outside_name: s.id === "__outside_new__" ? s.outside.trim() : null,
+              custom_pay_naira: null,
+            })),
+          }
         : {
             cleaner_ids: selectedIds,
             team: customTeam
@@ -320,6 +352,12 @@ export default function ManageInvoiceJob({
         ? json.data.cleaner_ids
         : selectedIds;
       setNotice("Assigned team & pay updated (outside cleaner names remain operator-only, never on customer PDF).");
+      if (suppliesIsFixed) {
+        setCleaner1(returnedIds[0] ?? "");
+        setOutsideName1("");
+        setCleaner2(returnedIds[1] ?? "");
+        setOutsideName2("");
+      }
       setAttendance((prev) => {
         const next = { ...prev };
         for (const v of visits) if (v.status !== "SERVED") next[v.id] = returnedIds;
@@ -336,11 +374,14 @@ export default function ManageInvoiceJob({
   async function transitionStatus(nextStatus: JobStatus) {
     if (nextStatus === status) return;
     if (nextStatus === "TERMINATED") {
-      if (
-        !window.confirm(
-          "Terminate this routine cleaning plan early?\n\nAll remaining future unserved visits will be cancelled and removed from cleaner /pro schedules & the calendar, while past Served visits & cleaner earnings stay preserved."
-        )
-      ) {
+      const paidPctDisplay = Math.round(
+        (amountPaidNaira / Math.max(1, invoiceTotalNaira)) * 100
+      );
+      const confirmMsg =
+        balanceDueNaira > 0
+          ? `Terminate this cleaning plan early?\n\nClient paid ${naira(amountPaidNaira)} (${paidPctDisplay}%). Marking Terminated keeps ${naira(amountPaidNaira)} in Paid Monies, deducts only served visits' cleaner pay, cancels remaining unserved visits, and closes the remaining ${naira(balanceDueNaira)} balance to ₦0.`
+          : "Terminate this routine cleaning plan early?\n\nAll remaining future unserved visits will be cancelled and removed from cleaner /pro schedules & the calendar, while past Served visits & cleaner earnings stay preserved.";
+      if (!window.confirm(confirmMsg)) {
         return;
       }
     }
@@ -563,7 +604,7 @@ export default function ManageInvoiceJob({
           </div>
           <div>
             <div className="muted" style={{ fontSize: 11.5 }}>
-              Paid So Far
+              Paid Monies
             </div>
             <div style={{ fontWeight: 800, fontSize: 16, color: "#065f46" }}>
               {naira(amountPaidNaira)}
@@ -571,7 +612,7 @@ export default function ManageInvoiceJob({
           </div>
           <div>
             <div className="muted" style={{ fontSize: 11.5 }}>
-              Balance Left to Request
+              {status === "TERMINATED" ? "To Be Balanced (Terminated)" : "To Be Balanced"}
             </div>
             <div
               style={{
@@ -580,7 +621,9 @@ export default function ManageInvoiceJob({
                 color: balanceDueNaira > 0 ? "#92400E" : "var(--mid-gray)",
               }}
             >
-              {naira(balanceDueNaira)}
+              {status === "TERMINATED" && waivedBalanceNaira > 0
+                ? `₦0 (Waived ${naira(waivedBalanceNaira)})`
+                : naira(balanceDueNaira)}
             </div>
           </div>
         </div>
@@ -677,56 +720,123 @@ export default function ManageInvoiceJob({
         <div className="card">
           {suppliesIsFixed ? (
             <>
-              <h3>Assigned Cleanse Pros (up to 2)</h3>
+              <h3>Assigned Workers (up to 2)</h3>
               <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>
-                Routine cleans are restricted to onboarded Cleanse Pros. 1 Pro earns the full 70% pool (
-                {naira(cleanerPoolPerClean)}/clean); 2 Pros split it equally (35% each).
+                Routine cleans use the fixed 70% pool ({naira(cleanerPoolPerClean)}/clean), split 35% each for 2 workers.
+                Assign onboarded Cleanse Pros or Outside Cleaners (outside names stay operator-only, never on customer PDF).
               </p>
               <div style={{ display: "grid", gap: 10 }}>
                 <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
-                  <span>Primary Cleanse Pro</span>
+                  <span>Primary Worker (Cleanse Pro or Outside Cleaner)</span>
                   <select
                     value={cleaner1}
                     onChange={(e) => {
                       const v = e.target.value;
                       setCleaner1(v);
-                      if (v && v === cleaner2) setCleaner2("");
+                      if (v !== "__outside_new__") setOutsideName1("");
+                      if (v && v !== "__outside_new__" && v === cleaner2) setCleaner2("");
                     }}
                     style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid var(--border)" }}
                   >
                     <option value="">Unassigned</option>
-                    {proCleaners.map((c) => (
-                      <option key={c.id} value={c.id} disabled={c.id === cleaner2}>
-                        {c.full_name} · {c.cleaner_code} ({humanCleanerStatus(c.account_status).label})
-                      </option>
-                    ))}
+                    <optgroup label="Cleanse Pros">
+                      {proCleaners.map((c) => (
+                        <option key={c.id} value={c.id} disabled={c.id === cleaner2}>
+                          {c.full_name} · {c.cleaner_code} ({humanCleanerStatus(c.account_status).label})
+                        </option>
+                      ))}
+                    </optgroup>
+                    {savedExternalCleaners.length > 0 && (
+                      <optgroup label="Saved Outside Cleaners">
+                        {savedExternalCleaners.map((c) => (
+                          <option key={c.id} value={c.id} disabled={c.id === cleaner2}>
+                            {c.full_name} · Outside ({c.cleaner_code})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label="New Outside Cleaner">
+                      <option value="__outside_new__">+ Type Outside Cleaner Name…</option>
+                    </optgroup>
                   </select>
+                  {cleaner1 === "__outside_new__" && (
+                    <input
+                      type="text"
+                      value={outsideName1}
+                      onChange={(e) => setOutsideName1(e.target.value)}
+                      placeholder="Primary outside cleaner full name (never printed on PDF)"
+                      style={{
+                        marginTop: 4,
+                        padding: "8px 10px",
+                        borderRadius: 8,
+                        border: "1px solid #F59E0B",
+                        background: "#FFFBEB",
+                        fontSize: 13,
+                      }}
+                    />
+                  )}
                 </label>
                 <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
-                  <span>Second Cleanse Pro (optional)</span>
+                  <span>Second Worker (optional)</span>
                   <select
                     value={cleaner2}
-                    onChange={(e) => setCleaner2(e.target.value)}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setCleaner2(v);
+                      if (v !== "__outside_new__") setOutsideName2("");
+                    }}
                     style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid var(--border)" }}
                   >
                     <option value="">None (single cleaner)</option>
-                    {proCleaners.map((c) => (
-                      <option key={c.id} value={c.id} disabled={c.id === cleaner1}>
-                        {c.full_name} · {c.cleaner_code} ({humanCleanerStatus(c.account_status).label})
-                      </option>
-                    ))}
+                    <optgroup label="Cleanse Pros">
+                      {proCleaners.map((c) => (
+                        <option key={c.id} value={c.id} disabled={c.id === cleaner1}>
+                          {c.full_name} · {c.cleaner_code} ({humanCleanerStatus(c.account_status).label})
+                        </option>
+                      ))}
+                    </optgroup>
+                    {savedExternalCleaners.length > 0 && (
+                      <optgroup label="Saved Outside Cleaners">
+                        {savedExternalCleaners.map((c) => (
+                          <option key={c.id} value={c.id} disabled={c.id === cleaner1}>
+                            {c.full_name} · Outside ({c.cleaner_code})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label="New Outside Cleaner">
+                      <option value="__outside_new__">+ Type Outside Cleaner Name…</option>
+                    </optgroup>
                   </select>
+                  {cleaner2 === "__outside_new__" && (
+                    <input
+                      type="text"
+                      value={outsideName2}
+                      onChange={(e) => setOutsideName2(e.target.value)}
+                      placeholder="Second outside cleaner full name (never printed on PDF)"
+                      style={{
+                        marginTop: 4,
+                        padding: "8px 10px",
+                        borderRadius: 8,
+                        border: "1px solid #F59E0B",
+                        background: "#FFFBEB",
+                        fontSize: 13,
+                      }}
+                    />
+                  )}
                 </label>
                 <div className="muted" style={{ fontSize: 12.5 }}>
-                  {selectedIds.length === 0 && "No Cleanse Pros selected yet."}
-                  {selectedIds.length === 1 && `Split: 100% of 70% pool = ${naira(previewSplits[0]?.amountNaira ?? 0)} / clean`}
-                  {selectedIds.length === 2 &&
+                  {regularSlots.length === 0 && "No workers selected yet."}
+                  {regularSlots.length === 1 && `Split: 100% of 70% pool = ${naira(previewSplits[0]?.amountNaira ?? 0)} / clean`}
+                  {regularSlots.length === 2 &&
                     `Split: ${naira(previewSplits[0]?.amountNaira ?? 0)} + ${naira(
                       previewSplits[1]?.amountNaira ?? 0
                     )} per clean`}
                 </div>
                 {(cleaner1 !== (assignedCleaners.find((c) => c.slot_order === 1)?.cleaner_id ?? "") ||
-                  cleaner2 !== (assignedCleaners.find((c) => c.slot_order === 2)?.cleaner_id ?? "")) && (
+                  cleaner2 !== (assignedCleaners.find((c) => c.slot_order === 2)?.cleaner_id ?? "") ||
+                  outsideName1.trim().length > 0 ||
+                  outsideName2.trim().length > 0) && (
                   <div className="notice info" style={{ margin: 0, padding: "6px 10px", fontSize: 12 }}>
                     Unsaved team change — click <strong>Save Assigned Team</strong> below to apply.
                   </div>
@@ -936,11 +1046,28 @@ export default function ManageInvoiceJob({
           (sum, v) => sum + v.earnings.filter((e) => Boolean(e.payout_id)).reduce((s, e) => s + e.amount_naira, 0),
           0
         );
-        const plannedPoolTotal = cleanerPoolPerClean * Math.max(1, sessionsCount);
-        const effectivePool = paidTotal > 0 ? paidTotal : plannedPoolTotal;
-        const previewContribution = invoiceTotalNaira - effectivePool - previewTransport;
-        const previewMargin =
-          invoiceTotalNaira > 0 ? Math.round((previewContribution / invoiceTotalNaira) * 1000) / 10 : 0;
+        const unpaidTotal = visits.reduce(
+          (sum, v) => sum + v.earnings.filter((e) => !e.payout_id).reduce((s, e) => s + e.amount_naira, 0),
+          0
+        );
+        const servedCount = visits.filter((v) => v.status === "SERVED").length;
+        const previewOrderMargin = computeOrderMargin({
+          invoiceTotalNaira,
+          pricePerCleanNaira: Math.round(invoiceTotalNaira / Math.max(1, sessionsCount)),
+          sessionsCount,
+          suppliesIsFixed,
+          suppliesPerVisitNaira,
+          suppliesActualTotalNaira,
+          cleanerPoolPerCleanNaira: cleanerPoolPerClean,
+          servedVisitsCount: servedCount,
+          paidEarningsNaira: paidTotal,
+          unpaidEarningsNaira: unpaidTotal,
+          transportSupportNaira: previewTransport,
+          jobStatus: status,
+          amountPaidNaira,
+          balanceDueNaira,
+          waivedBalanceNaira,
+        });
 
         return (
           <div className="card">
@@ -1013,19 +1140,19 @@ export default function ManageInvoiceJob({
               </div>
               <div className="ops-inline-preview">
                 <span>
-                  Revenue: <strong>{naira(invoiceTotalNaira)}</strong>
+                  Paid Monies: <strong>{naira(previewOrderMargin.revenueNaira)}</strong>
                 </span>
                 <span>
-                  {paidTotal > 0 ? "Paid Cleaner Payout (Locked)" : "Full Cleaner Pool"}:{" "}
-                  <strong>{naira(effectivePool)}</strong>
+                  Cleaner Cut (on Paid / Served):{" "}
+                  <strong>{naira(previewOrderMargin.cleanerPayoutNaira)}</strong>
                 </span>
                 <span>
                   Transport Support: <strong>-{naira(previewTransport)}</strong>
                 </span>
                 <span>
-                  Order Contribution (before shared supplies):{" "}
-                  <strong style={{ color: previewContribution >= 0 ? "#065f46" : "#991b1b" }}>
-                    {naira(previewContribution)} ({previewMargin}%)
+                  Order Contribution (on Paid, before shared supplies):{" "}
+                  <strong style={{ color: previewOrderMargin.netProfitNaira >= 0 ? "#065f46" : "#991b1b" }}>
+                    {naira(previewOrderMargin.netProfitNaira)} ({previewOrderMargin.profitMarginPct}%)
                   </strong>
                 </span>
               </div>

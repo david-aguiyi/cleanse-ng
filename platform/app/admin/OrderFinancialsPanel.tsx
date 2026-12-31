@@ -8,6 +8,7 @@ import StatusBadge from "./_components/StatusBadge";
 import { humanJobStatus, nairaAmount, shortDate } from "./format";
 
 type PeriodScope = "all" | "month";
+type BalanceFilter = "all" | "to_be_balanced" | "terminated";
 
 interface Props {
   orders: OrderFinancialRow[];
@@ -43,6 +44,7 @@ export default function OrderFinancialsPanel({
 }: Props) {
   const router = useRouter();
   const [period, setPeriod] = useState<PeriodScope>("all");
+  const [balanceFilter, setBalanceFilter] = useState<BalanceFilter>("all");
 
   // Add purchase form state
   const [newItem, setNewItem] = useState("");
@@ -75,10 +77,18 @@ export default function OrderFinancialsPanel({
 
   const summary = useMemo(() => {
     let revenue = 0;
+    let invoicedTotal = 0;
+    let toBeBalanced = 0;
+    let toBeBalancedCount = 0;
+    let terminatedCount = 0;
     let cleanerPay = 0;
     let transport = 0;
     for (const o of periodOrders) {
       revenue += o.revenueNaira;
+      invoicedTotal += o.invoiceTotalNaira;
+      toBeBalanced += o.balanceDueNaira;
+      if (o.balanceDueNaira > 0) toBeBalancedCount += 1;
+      if (o.status === "TERMINATED") terminatedCount += 1;
       cleanerPay += o.cleanerPayoutNaira;
       transport += o.transportSupportNaira;
     }
@@ -89,6 +99,10 @@ export default function OrderFinancialsPanel({
     const suppliesPct = revenue > 0 ? Math.round((supplies / revenue) * 1000) / 10 : 0;
     return {
       revenue,
+      invoicedTotal,
+      toBeBalanced,
+      toBeBalancedCount,
+      terminatedCount,
       cleanerPay,
       transport,
       supplies,
@@ -98,6 +112,16 @@ export default function OrderFinancialsPanel({
       marginPct,
     };
   }, [periodOrders, periodSupplies]);
+
+  const filteredOrders = useMemo(() => {
+    if (balanceFilter === "to_be_balanced") {
+      return periodOrders.filter((o) => o.balanceDueNaira > 0);
+    }
+    if (balanceFilter === "terminated") {
+      return periodOrders.filter((o) => o.status === "TERMINATED");
+    }
+    return periodOrders;
+  }, [periodOrders, balanceFilter]);
 
   async function handleAddSupply(e: React.FormEvent) {
     e.preventDefault();
@@ -532,37 +556,93 @@ export default function OrderFinancialsPanel({
             <div className="ops-section-eyebrow">Section 2 · Profitability</div>
             <h3 className="ops-section-title">Profit Margin per Order &amp; Net Profit</h3>
             <p className="muted" style={{ margin: "3px 0 0", fontSize: 13 }}>
-              Each order shows Revenue minus Cleaner Pool (full 70% or custom) and optional Cleanse-covered Transport
-              Support. Pooled supplies spend is deducted in the summary below.
+              Each order counts <strong>Paid Monies</strong> actually collected minus Cleaner Cut (on paid/served
+              visits) and optional Transport Support. Uncollected client balances are tracked separately in{" "}
+              <strong>To Be Balanced</strong>.
             </p>
           </div>
         </div>
 
         <div className="ops-fin-strip">
           <div className="ops-fin-stat">
-            <span className="ops-fin-stat-label">Order Revenue</span>
+            <span className="ops-fin-stat-label">Paid Monies (Collected)</span>
             <span className="ops-fin-stat-val">{nairaAmount(summary.revenue)}</span>
-            <span className="ops-fin-stat-sub">{periodOrders.length} confirmed orders</span>
-          </div>
-          <div className="ops-fin-stat">
-            <span className="ops-fin-stat-label">Cleaner Payouts</span>
-            <span className="ops-fin-stat-val">{nairaAmount(summary.cleanerPay)}</span>
-            <span className="ops-fin-stat-sub">Full 70% / custom worker pay</span>
-          </div>
-          <div className="ops-fin-stat">
-            <span className="ops-fin-stat-label">Transport + Supplies</span>
-            <span className="ops-fin-stat-val">{nairaAmount(summary.transport + summary.supplies)}</span>
             <span className="ops-fin-stat-sub">
-              Transport {nairaAmount(summary.transport)} · Supplies {nairaAmount(summary.supplies)}
+              of {nairaAmount(summary.invoicedTotal)} invoiced ({periodOrders.length} orders)
+            </span>
+          </div>
+          <button
+            type="button"
+            id="to-be-balanced"
+            onClick={() =>
+              setBalanceFilter((prev) => (prev === "to_be_balanced" ? "all" : "to_be_balanced"))
+            }
+            className="ops-fin-stat"
+            style={{
+              textAlign: "left",
+              cursor: "pointer",
+              background: summary.toBeBalanced > 0 ? "#FEF3C7" : undefined,
+              borderColor: balanceFilter === "to_be_balanced" ? "#92400E" : summary.toBeBalanced > 0 ? "#FDE68A" : undefined,
+            }}
+          >
+            <span className="ops-fin-stat-label" style={{ color: summary.toBeBalanced > 0 ? "#92400E" : undefined }}>
+              To Be Balanced
+            </span>
+            <span className="ops-fin-stat-val" style={{ color: summary.toBeBalanced > 0 ? "#92400E" : undefined }}>
+              {nairaAmount(summary.toBeBalanced)}
+            </span>
+            <span className="ops-fin-stat-sub" style={{ color: summary.toBeBalanced > 0 ? "#92400E" : undefined }}>
+              {summary.toBeBalancedCount} {summary.toBeBalancedCount === 1 ? "order" : "orders"} awaiting balance ·{" "}
+              {balanceFilter === "to_be_balanced" ? "Showing filtered (click to reset)" : "Click to filter"}
+            </span>
+          </button>
+          <div className="ops-fin-stat">
+            <span className="ops-fin-stat-label">Cleaner + Transport + Supplies</span>
+            <span className="ops-fin-stat-val">
+              {nairaAmount(summary.cleanerPay + summary.transport + summary.supplies)}
+            </span>
+            <span className="ops-fin-stat-sub">
+              Cleaners {nairaAmount(summary.cleanerPay)} · Transport {nairaAmount(summary.transport)} · Supplies{" "}
+              {nairaAmount(summary.supplies)}
             </span>
           </div>
           <div className="ops-fin-stat is-accent">
-            <span className="ops-fin-stat-label">Cleanse Net Profit</span>
+            <span className="ops-fin-stat-label">Cleanse Net Profit (on Paid)</span>
             <span className="ops-fin-stat-val">{nairaAmount(summary.netProfit)}</span>
             <span className="ops-fin-stat-sub">
-              <strong>{summary.marginPct}%</strong> overall profit margin
+              <strong>{summary.marginPct}%</strong> margin on paid monies
             </span>
           </div>
+        </div>
+
+        <div className="ops-chips" role="tablist" aria-label="Order balance filter" style={{ marginBottom: 14 }}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={balanceFilter === "all"}
+            className={`ops-chip ${balanceFilter === "all" ? "is-active" : ""}`}
+            onClick={() => setBalanceFilter("all")}
+          >
+            All ({periodOrders.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={balanceFilter === "to_be_balanced"}
+            className={`ops-chip ${balanceFilter === "to_be_balanced" ? "is-active" : ""}`}
+            onClick={() => setBalanceFilter("to_be_balanced")}
+          >
+            To Be Balanced ({summary.toBeBalancedCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={balanceFilter === "terminated"}
+            className={`ops-chip ${balanceFilter === "terminated" ? "is-active" : ""}`}
+            onClick={() => setBalanceFilter("terminated")}
+          >
+            Terminated ({summary.terminatedCount})
+          </button>
         </div>
 
         <div className="ops-fin-table-wrap">
@@ -571,7 +651,8 @@ export default function OrderFinancialsPanel({
               <tr>
                 <th>Order &amp; Client</th>
                 <th>Status &amp; Served</th>
-                <th className="ops-num">Revenue</th>
+                <th className="ops-num">Paid Monies</th>
+                <th className="ops-num">To Be Balanced</th>
                 <th className="ops-num">Cleaner Pay</th>
                 <th className="ops-num">Transport</th>
                 <th className="ops-num">Order Share</th>
@@ -579,14 +660,14 @@ export default function OrderFinancialsPanel({
               </tr>
             </thead>
             <tbody>
-              {periodOrders.length === 0 && (
+              {filteredOrders.length === 0 && (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: "center", padding: 28, color: "var(--mid-gray)" }}>
-                    No confirmed orders in this period yet.
+                  <td colSpan={8} style={{ textAlign: "center", padding: 28, color: "var(--mid-gray)" }}>
+                    No orders match this filter in the selected period.
                   </td>
                 </tr>
               )}
-              {periodOrders.map((row) => {
+              {filteredOrders.map((row) => {
                 const clampedWidth = Math.max(0, Math.min(100, row.profitMarginPct));
                 return (
                   <tr key={row.jobId}>
@@ -617,7 +698,41 @@ export default function OrderFinancialsPanel({
                       </div>
                     </td>
                     <td className="ops-num" style={{ fontWeight: 600, color: "var(--deep-purple)" }}>
-                      {nairaAmount(row.revenueNaira)}
+                      <div>{nairaAmount(row.revenueNaira)}</div>
+                      {row.revenueNaira < row.invoiceTotalNaira && (
+                        <div className="muted" style={{ fontSize: 11 }}>
+                          of {nairaAmount(row.invoiceTotalNaira)}
+                        </div>
+                      )}
+                    </td>
+                    <td className="ops-num">
+                      {row.status === "TERMINATED" ? (
+                        <div>
+                          <span style={{ fontWeight: 600, color: "var(--mid-gray)" }}>₦0</span>
+                          {row.waivedBalanceNaira > 0 && (
+                            <div className="muted" style={{ fontSize: 11 }}>
+                              Waived {nairaAmount(row.waivedBalanceNaira)}
+                            </div>
+                          )}
+                        </div>
+                      ) : row.balanceDueNaira > 0 ? (
+                        <div>
+                          <span
+                            style={{
+                              fontWeight: 700,
+                              color: "#92400E",
+                              background: "#FEF3C7",
+                              padding: "2px 7px",
+                              borderRadius: 6,
+                              display: "inline-block",
+                            }}
+                          >
+                            {nairaAmount(row.balanceDueNaira)}
+                          </span>
+                        </div>
+                      ) : (
+                        <span style={{ color: "#065f46", fontWeight: 600, fontSize: 12 }}>Cleared (100%)</span>
+                      )}
                     </td>
                     <td className="ops-num">
                       <div>-{nairaAmount(row.cleanerPayoutNaira)}</div>
@@ -684,6 +799,9 @@ export default function OrderFinancialsPanel({
                 <tr>
                   <td colSpan={2}>Subtotal (before shared supplies)</td>
                   <td className="ops-num">{nairaAmount(summary.revenue)}</td>
+                  <td className="ops-num" style={{ color: summary.toBeBalanced > 0 ? "#92400E" : undefined }}>
+                    {nairaAmount(summary.toBeBalanced)}
+                  </td>
                   <td className="ops-num">-{nairaAmount(summary.cleanerPay)}</td>
                   <td className="ops-num">-{nairaAmount(summary.transport)}</td>
                   <td className="ops-num">{nairaAmount(summary.contributionBeforeSupplies)}</td>
@@ -694,12 +812,12 @@ export default function OrderFinancialsPanel({
                   </td>
                 </tr>
                 <tr>
-                  <td colSpan={5}>Less: Pooled Supplies Spend ({periodSupplies.length} purchases)</td>
+                  <td colSpan={6}>Less: Pooled Supplies Spend ({periodSupplies.length} purchases)</td>
                   <td className="ops-num" style={{ color: "#991b1b" }}>-{nairaAmount(summary.supplies)}</td>
                   <td className="ops-num">-{summary.suppliesPct}%</td>
                 </tr>
                 <tr>
-                  <td colSpan={5}>Final Cleanse Net Profit</td>
+                  <td colSpan={6}>Final Cleanse Net Profit (on Paid Monies)</td>
                   <td
                     className="ops-num"
                     style={{ color: summary.netProfit >= 0 ? "#065f46" : "#991b1b", fontSize: 15 }}

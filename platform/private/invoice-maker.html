@@ -205,8 +205,14 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
       <div class="hint" id="paymentStatusPreview" style="margin:2px 0 10px;font-weight:600;color:#3A1D6D"></div>
       <div id="regularTeamBox">
         <div class="row2 sm1">
-          <label class="fld">Cleanse Pro 1 <span class="opt">(optional)</span><select id="cleaner1"></select></label>
-          <label class="fld">Cleanse Pro 2 <span class="opt">(optional)</span><select id="cleaner2"></select></label>
+          <label class="fld">Worker 1 (Pro or Outside) <span class="opt">(optional)</span>
+            <select id="cleaner1"></select>
+            <input type="text" id="cleaner1Outside" placeholder="Outside cleaner full name (never on PDF)" hidden style="margin-top:6px;border-color:#F59E0B;background:#FFFBEB" />
+          </label>
+          <label class="fld">Worker 2 (optional)
+            <select id="cleaner2"></select>
+            <input type="text" id="cleaner2Outside" placeholder="Outside cleaner full name (never on PDF)" hidden style="margin-top:6px;border-color:#F59E0B;background:#FFFBEB" />
+          </label>
         </div>
       </div>
       <div id="customTeamBox" hidden>
@@ -1244,9 +1250,9 @@ function renderTeamControls() {
   if (custBox) custBox.hidden = isRegular;
 
   if (isRegular) {
-    const proIdsSet = new Set(prosOnly.map(c => c.id));
+    const allowedIdsSet = new Set(list.map(c => c.id));
     const selected = (Array.isArray(S.cleanerIds) ? S.cleanerIds : [])
-      .filter(id => Boolean(id) && proIdsSet.has(id))
+      .filter(id => Boolean(id) && (id === '__outside_new__' || allowedIdsSet.has(id)))
       .slice(0, 2);
     S.cleanerIds = selected;
     const c1 = selected[0] || '';
@@ -1257,21 +1263,57 @@ function renderTeamControls() {
       el.innerHTML = '';
       const empty = document.createElement('option');
       empty.value = '';
-      empty.textContent = prosOnly.length ? placeholder : 'No onboarded Cleanse Pros yet';
+      empty.textContent = list.length ? placeholder : 'No cleaners yet (or type outside name)';
       el.appendChild(empty);
-      for (const c of prosOnly) {
-        const o = document.createElement('option');
-        o.value = c.id;
-        const tag = c.account_status === 'ONBOARDING' ? ' (Onboarding)' : c.account_status === 'INACTIVE' ? ' (Inactive)' : '';
-        o.textContent = c.full_name + ' · ' + c.cleaner_code + tag;
-        if (otherVal && c.id === otherVal) o.disabled = true;
-        el.appendChild(o);
+
+      if (prosOnly.length) {
+        const ogPro = document.createElement('optgroup');
+        ogPro.label = 'Cleanse Pros';
+        for (const c of prosOnly) {
+          const o = document.createElement('option');
+          o.value = c.id;
+          const tag = c.account_status === 'ONBOARDING' ? ' (Onboarding)' : c.account_status === 'INACTIVE' ? ' (Inactive)' : '';
+          o.textContent = c.full_name + ' · ' + c.cleaner_code + tag;
+          if (otherVal && otherVal !== '__outside_new__' && c.id === otherVal) o.disabled = true;
+          ogPro.appendChild(o);
+        }
+        el.appendChild(ogPro);
       }
+
+      if (outsideSaved.length) {
+        const ogOut = document.createElement('optgroup');
+        ogOut.label = 'Saved Outside Cleaners';
+        for (const c of outsideSaved) {
+          const o = document.createElement('option');
+          o.value = c.id;
+          o.textContent = c.full_name + ' · Outside (' + c.cleaner_code + ')';
+          if (otherVal && otherVal !== '__outside_new__' && c.id === otherVal) o.disabled = true;
+          ogOut.appendChild(o);
+        }
+        el.appendChild(ogOut);
+      }
+
+      const ogNew = document.createElement('optgroup');
+      ogNew.label = 'New Outside Cleaner';
+      const newOutOpt = document.createElement('option');
+      newOutOpt.value = '__outside_new__';
+      newOutOpt.textContent = '+ Type Outside Cleaner Name…';
+      ogNew.appendChild(newOutOpt);
+      el.appendChild(ogNew);
+
       el.value = currentVal;
     };
 
-    populate($('cleaner1'), c1, c2, 'Select primary Cleanse Pro');
+    populate($('cleaner1'), c1, c2, 'Select primary worker');
     populate($('cleaner2'), c2, c1, 'None (single cleaner)');
+    if ($('cleaner1Outside')) {
+      $('cleaner1Outside').hidden = c1 !== '__outside_new__';
+      if (c1 !== '__outside_new__') $('cleaner1Outside').value = '';
+    }
+    if ($('cleaner2Outside')) {
+      $('cleaner2Outside').hidden = c2 !== '__outside_new__';
+      if (c2 !== '__outside_new__') $('cleaner2Outside').value = '';
+    }
   } else {
     if (!Array.isArray(S.cleanerTeam) || S.cleanerTeam.length === 0) {
       const legacyIds = Array.isArray(S.cleanerIds) ? S.cleanerIds.filter(Boolean) : [];
@@ -1827,13 +1869,15 @@ function syncCleanerSelects() {
   const c2 = $('cleaner2') ? $('cleaner2').value : '';
   const next = [];
   if (c1) next.push(c1);
-  if (c2 && c2 !== c1) next.push(c2);
+  if (c2 && (c2 === '__outside_new__' || c2 !== c1)) next.push(c2);
   S.cleanerIds = next;
   renderTeamControls();
   changed();
 }
 if ($('cleaner1')) $('cleaner1').addEventListener('change', syncCleanerSelects);
 if ($('cleaner2')) $('cleaner2').addEventListener('change', syncCleanerSelects);
+if ($('cleaner1Outside')) $('cleaner1Outside').addEventListener('input', changed);
+if ($('cleaner2Outside')) $('cleaner2Outside').addEventListener('input', changed);
 if ($('addCustomWorker')) $('addCustomWorker').addEventListener('click', () => {
   if (!Array.isArray(S.cleanerTeam)) S.cleanerTeam = [];
   S.cleanerTeam.push({ cleaner_id: '', outside_name: '', pay_naira: '' });
@@ -1927,7 +1971,18 @@ function validateBeforeSave() {
     if (ed) { ed.focus(); ed.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
     return false;
   }
-  if (!isRegularSvcState() && Array.isArray(S.cleanerTeam)) {
+  if (isRegularSvcState()) {
+    const c1 = $('cleaner1') ? $('cleaner1').value : '';
+    const c2 = $('cleaner2') ? $('cleaner2').value : '';
+    const o1 = $('cleaner1Outside') ? $('cleaner1Outside').value.trim() : '';
+    const o2 = $('cleaner2Outside') ? $('cleaner2Outside').value.trim() : '';
+    if ((c1 === '__outside_new__' && o1.length < 2) || (c2 === '__outside_new__' && o2.length < 2)) {
+      msg('Enter the outside cleaner full name (at least 2 letters) or change the worker selection.', true);
+      const rb = $('regularTeamBox');
+      if (rb) rb.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return false;
+    }
+  } else if (Array.isArray(S.cleanerTeam)) {
     const missingOutsideName = S.cleanerTeam.some(
       r => r && r.cleaner_id === '__outside_new__' && String(r.outside_name || '').trim().length < 2
     );
@@ -1968,8 +2023,21 @@ async function saveInvoice() {
       const cleanerIds = Array.isArray(S.cleanerIds)
         ? Array.from(new Set(S.cleanerIds.filter(isUuidLike))).slice(0, maxCleaners)
         : [];
+      const regularTeam = isRegular
+        ? [
+            { id: $('cleaner1') ? $('cleaner1').value : '', outside: $('cleaner1Outside') ? $('cleaner1Outside').value.trim() : '' },
+            { id: $('cleaner2') ? $('cleaner2').value : '', outside: $('cleaner2Outside') ? $('cleaner2Outside').value.trim() : '' },
+          ]
+            .filter(s => isUuidLike(s.id) || (s.id === '__outside_new__' && s.outside.length >= 2))
+            .slice(0, 2)
+            .map(s => ({
+              cleaner_id: isUuidLike(s.id) ? s.id : null,
+              outside_name: s.id === '__outside_new__' ? s.outside : null,
+              pay_naira: null,
+            }))
+        : [];
       const cleanerTeam = isRegular
-        ? []
+        ? (regularTeam.some(r => r.outside_name) ? regularTeam : [])
         : (Array.isArray(S.cleanerTeam) ? S.cleanerTeam : [])
             .filter(r => r && (isUuidLike(r.cleaner_id) || (r.cleaner_id === '__outside_new__' && String(r.outside_name || '').trim().length >= 2)))
             .slice(0, 20)

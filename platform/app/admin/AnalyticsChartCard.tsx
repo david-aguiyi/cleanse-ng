@@ -61,12 +61,12 @@ export default function AnalyticsChartCard({
     switch (metric) {
       case "revenue_profit":
         return {
-          title: "Net Profit & Revenue",
+          title: "Net Profit & Paid Revenue",
           swooshWord: "Net Profit",
           isCurrency: true,
           primaryLabel: "Net Profit",
           primaryColor: "#7CFC00",
-          secondaryLabel: "Revenue",
+          secondaryLabel: "Paid Revenue",
           secondaryColor: "#B5BCFF",
           values: visible.map((m) => ({
             primary: m.netProfitNaira,
@@ -271,6 +271,12 @@ export default function AnalyticsChartCard({
             {totalSecondary != null && (
               <div className="ops-analytics-readout-sub">
                 {seriesConfig.secondaryLabel}: <strong>{formatMetricVal(totalSecondary)}</strong>
+                {metric === "revenue_profit" && (
+                  <>
+                    {" "}· To Be Balanced:{" "}
+                    <strong>{formatNaira(visible.reduce((s, m) => s + m.toBeBalancedNaira, 0))}</strong>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -287,6 +293,12 @@ export default function AnalyticsChartCard({
                   <span>
                     <i className="ops-dot" style={{ background: seriesConfig.secondaryColor ?? "#B5BCFF" }} />
                     {seriesConfig.secondaryLabel}: <strong>{formatMetricVal(activeVals.secondary)}</strong>
+                  </span>
+                )}
+                {metric === "revenue_profit" && activePoint.toBeBalancedNaira > 0 && (
+                  <span>
+                    <i className="ops-dot" style={{ background: "#F59E0B" }} />
+                    To Be Balanced: <strong>{formatNaira(activePoint.toBeBalancedNaira)}</strong>
                   </span>
                 )}
                 <span className="ops-focus-meta">

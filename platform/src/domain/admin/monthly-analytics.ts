@@ -4,6 +4,7 @@ export interface MonthlyAnalyticsPoint {
   shortLabel: string;
   ordersCount: number;
   revenueNaira: number;
+  toBeBalancedNaira: number;
   netProfitNaira: number;
   suppliesNaira: number;
   cleanerPaidNaira: number;
@@ -58,6 +59,7 @@ export function buildMonthlyAnalytics(input: {
   orders: Array<{
     monthKey: string;
     revenueNaira: number;
+    balanceDueNaira?: number;
     netProfitNaira: number;
     suppliesTotalNaira?: number;
   }>;
@@ -94,6 +96,7 @@ export function buildMonthlyAnalytics(input: {
         shortLabel,
         ordersCount: 0,
         revenueNaira: 0,
+        toBeBalancedNaira: 0,
         netProfitNaira: 0,
         suppliesNaira: 0,
         cleanerPaidNaira: 0,
@@ -112,6 +115,7 @@ export function buildMonthlyAnalytics(input: {
     const b = ensure(key);
     b.ordersCount += 1;
     b.revenueNaira += Math.round(o.revenueNaira || 0);
+    b.toBeBalancedNaira += Math.max(0, Math.round(o.balanceDueNaira || 0));
     b.netProfitNaira += Math.round(o.netProfitNaira || 0);
     // If pooled suppliesExpenses is not provided, fall back to per-order supplies.
     if (!input.suppliesExpenses) {

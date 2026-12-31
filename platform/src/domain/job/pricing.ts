@@ -38,7 +38,10 @@ export interface JobEconomics {
 }
 
 export interface OrderMarginBreakdown {
-  revenueNaira: number;
+  invoiceTotalNaira: number;
+  revenueNaira: number; // Paid Monies actually collected
+  balanceDueNaira: number; // Active uncollected balance ("To Be Balanced")
+  waivedBalanceNaira: number; // Unserved balance closed out when TERMINATED
   suppliesTotalNaira: number;
   cleanerPayoutNaira: number;
   transportSupportNaira: number;
@@ -181,10 +184,13 @@ export function computeInvoiceJobEconomics(input: {
 }
 
 /**
- * Computes full-contract and realized-to-date margin breakdown for an order.
- * Under the Pooled Supplies Model, individual orders deduct ONLY cleaner payouts
- * and optional Cleanse-covered transport support (shared supplies are subtracted
- * at the dashboard/company level). Any already-settled cleaner payouts remain locked.
+ * Computes Paid-Monies margin and realized-to-date breakdown for an order.
+ * - `revenueNaira` strictly counts Paid Monies (`amountPaidNaira`) — never uncollected balance.
+ * - `balanceDueNaira` tracks money yet "To Be Balanced" (0 when FULLY_PAID or TERMINATED).
+ * - When `jobStatus === "TERMINATED"`, future unserved visits are cancelled so ONLY actual
+ *   served visits' cleaner earnings (`paid + unpaid`) are deducted from Paid Monies.
+ * - For active/completed partial payments, cleaner payout matches the paid share of visits
+ *   (or actual accrued served earnings if higher), preserving locked settled payouts.
  */
 export function computeOrderMargin(input: {
   invoiceTotalNaira: number;
@@ -198,55 +204,98 @@ export function computeOrderMargin(input: {
   paidEarningsNaira: number;
   unpaidEarningsNaira: number;
   transportSupportNaira?: number | null;
+  jobStatus?: JobStatus | string | null;
+  amountPaidNaira?: number | null;
+  balanceDueNaira?: number | null;
+  waivedBalanceNaira?: number | null;
 }): OrderMarginBreakdown {
   const sessions = Math.max(1, Math.floor(input.sessionsCount || 1));
-  const revenueNaira = Math.max(0, Math.round(input.invoiceTotalNaira || 0));
+  const invoiceTotalNaira = Math.max(0, Math.round(input.invoiceTotalNaira || 0));
+  const isTerminated = String(input.jobStatus ?? "").trim().toUpperCase() === "TERMINATED";
+
+  const revenueNaira =
+    input.amountPaidNaira != null
+      ? Math.max(0, Math.round(input.amountPaidNaira))
+      : invoiceTotalNaira;
+  const rawRemaining = Math.max(0, invoiceTotalNaira - revenueNaira);
+  const balanceDueNaira =
+    input.balanceDueNaira != null
+      ? isTerminated
+        ? 0
+        : Math.max(0, Math.round(input.balanceDueNaira))
+      : isTerminated
+        ? 0
+        : rawRemaining;
+  const waivedBalanceNaira =
+    input.waivedBalanceNaira != null
+      ? Math.max(0, Math.round(input.waivedBalanceNaira))
+      : isTerminated
+        ? rawRemaining
+        : 0;
+
   const pricePerClean =
     input.pricePerCleanNaira > 0
       ? Math.round(input.pricePerCleanNaira)
-      : Math.round(revenueNaira / sessions);
+      : Math.round(invoiceTotalNaira / sessions);
 
   const suppliesStatus: SuppliesStatus = "FIXED";
   const suppliesTotalNaira = 0;
   const transportSupportNaira = Math.max(0, Math.round(Number(input.transportSupportNaira) || 0));
 
+  const poolPerClean = Math.max(0, Math.round(input.cleanerPoolPerCleanNaira || 0));
   const served = Math.max(0, Math.floor(input.servedVisitsCount || 0));
   const paid = Math.max(0, Math.round(input.paidEarningsNaira || 0));
   const unpaid = Math.max(0, Math.round(input.unpaidEarningsNaira || 0));
   const accruedEarnings = paid + unpaid;
-  const plannedFullCleanerCut = Math.max(0, Math.round(input.cleanerPoolPerCleanNaira || 0)) * sessions;
-  const remainingUnserved = Math.max(0, sessions - served);
-  const remainingPlannedCut = Math.max(0, Math.round(input.cleanerPoolPerCleanNaira || 0)) * remainingUnserved;
+  const plannedFullCleanerCut = poolPerClean * sessions;
 
-  // Preserve locked settled payouts accurately even if the formula changed later.
-  const cleanerPayoutNaira =
-    paid > 0
-      ? accruedEarnings + remainingPlannedCut
-      : Math.max(plannedFullCleanerCut, accruedEarnings);
+  const paidFraction =
+    invoiceTotalNaira > 0 ? Math.min(1, Math.max(0, revenueNaira / invoiceTotalNaira)) : 1;
 
-  const hasLockedPayoutOverride = paid > 0 && paid + unpaid !== plannedFullCleanerCut;
+  let cleanerPayoutNaira: number;
+  if (isTerminated) {
+    // Future visits are cancelled on termination: only actual served visits count.
+    cleanerPayoutNaira =
+      accruedEarnings > 0 ? accruedEarnings : poolPerClean * Math.min(served, sessions);
+  } else if (revenueNaira <= 0) {
+    cleanerPayoutNaira = accruedEarnings;
+  } else {
+    const paidCoveredVisits = sessions * paidFraction;
+    const effectiveAccrued =
+      accruedEarnings > 0 ? accruedEarnings : poolPerClean * Math.min(served, sessions);
+    const remainingPaidCoveredVisits = Math.max(0, paidCoveredVisits - served);
+    cleanerPayoutNaira = effectiveAccrued + Math.round(poolPerClean * remainingPaidCoveredVisits);
+  }
+
+  const expectedServedCut = poolPerClean * Math.min(served, sessions);
+  const hasLockedPayoutOverride =
+    paid > 0 && (accruedEarnings !== expectedServedCut || paid + unpaid !== plannedFullCleanerCut && served >= sessions);
 
   const netProfitNaira = revenueNaira - cleanerPayoutNaira - transportSupportNaira;
   const profitMarginPct =
     revenueNaira > 0 ? Math.round((netProfitNaira / revenueNaira) * 1000) / 10 : 0;
 
   const realizedVisits = Math.min(served, sessions);
-  const realizedRevenueNaira =
-    realizedVisits >= sessions ? revenueNaira : pricePerClean * realizedVisits;
+  const serviceValueServed =
+    realizedVisits >= sessions ? invoiceTotalNaira : pricePerClean * realizedVisits;
+  const realizedRevenueNaira = isTerminated
+    ? revenueNaira
+    : Math.min(revenueNaira, serviceValueServed);
   const realizedSuppliesNaira = 0;
   const realizedTransportSupportNaira =
-    realizedVisits >= sessions
+    isTerminated || realizedVisits >= sessions
       ? transportSupportNaira
       : Math.round((transportSupportNaira / sessions) * realizedVisits);
   const realizedCleanerPayoutNaira =
-    accruedEarnings > 0
-      ? accruedEarnings
-      : Math.max(0, Math.round(input.cleanerPoolPerCleanNaira || 0)) * realizedVisits;
+    accruedEarnings > 0 ? accruedEarnings : poolPerClean * realizedVisits;
   const realizedProfitNaira =
     realizedRevenueNaira - realizedCleanerPayoutNaira - realizedTransportSupportNaira;
 
   return {
+    invoiceTotalNaira,
     revenueNaira,
+    balanceDueNaira,
+    waivedBalanceNaira,
     suppliesTotalNaira,
     cleanerPayoutNaira,
     transportSupportNaira,
@@ -412,6 +461,7 @@ export interface ClientPaymentBreakdown {
   totalNaira: number;
   amountPaidNaira: number;
   balanceDueNaira: number;
+  waivedBalanceNaira: number;
   paidPct: number;
 }
 
@@ -424,17 +474,68 @@ export function normalizeDepositPct(rawDepositPct: unknown, fallback = 50): numb
   return Math.max(1, Math.min(100, Math.round(n)));
 }
 
+/**
+ * Safely reads persisted payment status from `invoice_jobs` + `invoices.data`,
+ * detecting pre-0025 rows that received Postgres's `default 'UNPAID'` + `0/0`
+ * amounts without ever having `clientPaymentStatus` written to `invoices.data`.
+ */
+export function extractStoredPaymentStatus(
+  jobRow?: {
+    status?: string | null;
+    invoice_total_naira?: number | string | null;
+    client_payment_status?: string | null;
+    amount_paid_naira?: number | string | null;
+    balance_due_naira?: number | string | null;
+    deposit_paid_at?: string | null;
+    fully_paid_at?: string | null;
+  } | null,
+  invData?: Record<string, unknown> | null
+): unknown {
+  const jsonPay = String(invData?.clientPaymentStatus ?? "").trim().toUpperCase();
+  const dbPay = String(jobRow?.client_payment_status ?? "").trim().toUpperCase();
+
+  if ((CLIENT_PAYMENT_STATUSES as readonly string[]).includes(jsonPay)) {
+    return (CLIENT_PAYMENT_STATUSES as readonly string[]).includes(dbPay) ? dbPay : jsonPay;
+  }
+
+  if (dbPay === "DEPOSIT_PAID" || dbPay === "FULLY_PAID") {
+    return dbPay;
+  }
+
+  if (dbPay === "UNPAID") {
+    const amtPaid = Number(jobRow?.amount_paid_naira ?? 0);
+    const balDue = Number(jobRow?.balance_due_naira ?? 0);
+    const invTotal = Number(jobRow?.invoice_total_naira ?? 0);
+    const js = String(jobRow?.status ?? "").trim().toUpperCase();
+    const isUnbackfilledPre0025 =
+      amtPaid === 0 &&
+      balDue === 0 &&
+      invTotal > 0 &&
+      !jobRow?.deposit_paid_at &&
+      !jobRow?.fully_paid_at &&
+      js !== "PENDING";
+    return isUnbackfilledPre0025 ? undefined : "UNPAID";
+  }
+
+  return undefined;
+}
+
 export function resolveClientPaymentStatus(
   rawPaymentStatus: unknown,
   jobStatus?: string | null,
-  depositPct = 50
+  depositPct = 50,
+  servedVisitsCount = 0
 ): ClientPaymentStatus {
   const up = String(rawPaymentStatus ?? "").trim().toUpperCase();
   if ((CLIENT_PAYMENT_STATUSES as readonly string[]).includes(up)) {
     return up as ClientPaymentStatus;
   }
   const js = String(jobStatus ?? "ACTIVE").trim().toUpperCase();
-  if (js === "PENDING" || js === "TERMINATED") return "UNPAID";
+  if (js === "PENDING") return "UNPAID";
+  if (js === "TERMINATED") {
+    if (servedVisitsCount <= 0) return "UNPAID";
+    return depositPct < 100 ? "DEPOSIT_PAID" : "FULLY_PAID";
+  }
   if (js === "ENDED") return "FULLY_PAID";
   return depositPct < 100 ? "DEPOSIT_PAID" : "FULLY_PAID";
 }
@@ -442,16 +543,25 @@ export function resolveClientPaymentStatus(
 /**
  * Calculates exact Naira paid so far and remaining balance left to request from the client
  * across the 3 explicit states (`UNPAID`, `DEPOSIT_PAID`, `FULLY_PAID`) with zero reminders.
+ * When `jobStatus === "TERMINATED"`, any uncollected balance is closed to `0` (and exposed
+ * in `waivedBalanceNaira`) while preserving whatever `amountPaidNaira` was actually collected.
  */
 export function computeClientPaymentBreakdown(input: {
   totalNaira: number;
   rawDepositPct?: unknown;
   paymentStatus?: unknown;
   jobStatus?: string | null;
+  servedVisitsCount?: number;
 }): ClientPaymentBreakdown {
   const totalNaira = Math.max(0, Math.round(Number(input.totalNaira) || 0));
   const rawDep = normalizeDepositPct(input.rawDepositPct, 50);
-  const paymentStatus = resolveClientPaymentStatus(input.paymentStatus, input.jobStatus, rawDep);
+  const isTerminated = String(input.jobStatus ?? "").trim().toUpperCase() === "TERMINATED";
+  const paymentStatus = resolveClientPaymentStatus(
+    input.paymentStatus,
+    input.jobStatus,
+    rawDep,
+    Math.max(0, Math.floor(Number(input.servedVisitsCount ?? 0)))
+  );
 
   if (paymentStatus === "UNPAID") {
     return {
@@ -459,7 +569,8 @@ export function computeClientPaymentBreakdown(input: {
       depositPct: rawDep,
       totalNaira,
       amountPaidNaira: 0,
-      balanceDueNaira: totalNaira,
+      balanceDueNaira: isTerminated ? 0 : totalNaira,
+      waivedBalanceNaira: isTerminated ? totalNaira : 0,
       paidPct: 0,
     };
   }
@@ -471,6 +582,7 @@ export function computeClientPaymentBreakdown(input: {
       totalNaira,
       amountPaidNaira: totalNaira,
       balanceDueNaira: 0,
+      waivedBalanceNaira: 0,
       paidPct: 100,
     };
   }
@@ -479,14 +591,15 @@ export function computeClientPaymentBreakdown(input: {
   // switched it to Deposit Paid (50%), compute 50%; otherwise honour the invoice deposit %.
   const effectivePct = rawDep >= 1 && rawDep < 100 ? rawDep : 50;
   const amountPaidNaira = Math.round((totalNaira * effectivePct) / 100);
-  const balanceDueNaira = Math.max(0, totalNaira - amountPaidNaira);
+  const rawRemaining = Math.max(0, totalNaira - amountPaidNaira);
 
   return {
     paymentStatus: "DEPOSIT_PAID",
     depositPct: effectivePct,
     totalNaira,
     amountPaidNaira,
-    balanceDueNaira,
+    balanceDueNaira: isTerminated ? 0 : rawRemaining,
+    waivedBalanceNaira: isTerminated ? rawRemaining : 0,
     paidPct: effectivePct,
   };
 }

@@ -21,6 +21,7 @@ import {
   computeClientPaymentBreakdown,
   computeInvoiceJobEconomics,
   computeOrderMargin,
+  extractStoredPaymentStatus,
   isAddressUnlockedForSlot,
   isExternalCleanerRecord,
   isRegularCleaningService,
@@ -167,23 +168,7 @@ async function resolveTeamFromInvoiceData(
   const seen = new Set<string>();
   let resolvedOutside = false;
 
-  if (isRegular && Array.isArray(data.cleanerTeam)) {
-    const hasOutside = data.cleanerTeam.some(
-      (raw) =>
-        raw &&
-        typeof raw === "object" &&
-        String((raw as Record<string, unknown>).outside_name ?? "").trim().length > 0
-    );
-    if (hasOutside) {
-      throw new AppError(
-        "VALIDATION_ERROR",
-        "Outside cleaners can only be assigned to Deep Cleaning and non-routine services.",
-        400
-      );
-    }
-  }
-
-  if (!isRegular && Array.isArray(data.cleanerTeam) && data.cleanerTeam.length > 0) {
+  if (Array.isArray(data.cleanerTeam) && data.cleanerTeam.length > 0) {
     for (const raw of data.cleanerTeam) {
       if (!raw || typeof raw !== "object") continue;
       const entry = raw as Record<string, unknown>;
@@ -199,7 +184,11 @@ async function resolveTeamFromInvoiceData(
       seen.add(cid);
       const rawPay = entry.pay_naira;
       const parsedPay =
-        rawPay !== null && rawPay !== undefined && rawPay !== "" && Number.isFinite(Number(rawPay))
+        !isRegular &&
+        rawPay !== null &&
+        rawPay !== undefined &&
+        rawPay !== "" &&
+        Number.isFinite(Number(rawPay))
           ? Math.max(0, Math.round(Number(rawPay)))
           : null;
       out.push({ cleaner_id: cid, custom_pay_naira: parsedPay });
@@ -485,7 +474,7 @@ export async function syncJobFromInvoice(
     suppliesIsFixed
   );
   const cleanerIds = teamAssignments.map((t) => t.cleaner_id);
-  await validateCleanerIds(cleanerIds, { allowExternal: !suppliesIsFixed });
+  await validateCleanerIds(cleanerIds, { allowExternal: true });
 
   const hasCustomPay =
     !suppliesIsFixed && teamAssignments.some((t) => t.custom_pay_naira != null);
@@ -539,7 +528,7 @@ export async function syncJobFromInvoice(
   const payBreakdown = computeClientPaymentBreakdown({
     totalNaira: econ.invoiceTotalNaira,
     rawDepositPct: data.dep ?? existingJob?.deposit_pct,
-    paymentStatus: data.clientPaymentStatus ?? existingJob?.client_payment_status,
+    paymentStatus: data.clientPaymentStatus ?? extractStoredPaymentStatus(existingJob, data),
     jobStatus: nextStatus,
   });
   const depositPaidAt =
@@ -830,6 +819,7 @@ export interface AdminJobListItem {
   deposit_pct: number;
   amount_paid_naira: number;
   balance_due_naira: number;
+  waived_balance_naira: number;
   cleaners: Array<{
     cleaner_id: string;
     cleaner_code: string;
@@ -937,6 +927,7 @@ async function loadInvoiceJobs(filters?: {
     const pool = Number(j.cleaner_pool_per_clean_naira || 0);
     const splits = splitCleanerPool(pool, assigned.length);
     const jVisits = visitsByJob.get(j.id) ?? [];
+    const visitsServed = jVisits.filter((v) => v.status === "SERVED").length;
     const scheduledFuture = jVisits.filter((v) => v.status === "SCHEDULED" && v.visit_date >= todayIso);
     const earned = earnedByJob.get(j.id) ?? { total: 0, unpaid: 0 };
     const sessions = Math.max(1, Number(j.sessions_count || 1));
@@ -944,8 +935,9 @@ async function loadInvoiceJobs(filters?: {
     const pay = computeClientPaymentBreakdown({
       totalNaira: Number(j.invoice_total_naira || 0),
       rawDepositPct: invData.dep ?? j.deposit_pct,
-      paymentStatus: j.client_payment_status ?? invData.clientPaymentStatus,
+      paymentStatus: extractStoredPaymentStatus(j, invData),
       jobStatus: j.status,
+      servedVisitsCount: visitsServed,
     });
 
     return {
@@ -974,6 +966,7 @@ async function loadInvoiceJobs(filters?: {
       deposit_pct: pay.depositPct,
       amount_paid_naira: pay.amountPaidNaira,
       balance_due_naira: pay.balanceDueNaira,
+      waived_balance_naira: pay.waivedBalanceNaira,
       cleaners: assigned.map((c, idx) => ({
         cleaner_id: c.cleaner_id,
         cleaner_code: c.cleaner?.cleaner_code ?? "",
@@ -986,7 +979,7 @@ async function loadInvoiceJobs(filters?: {
             : splits[idx]?.amountNaira ?? 0,
       })),
       visits_total: jVisits.length,
-      visits_served: jVisits.filter((v) => v.status === "SERVED").length,
+      visits_served: visitsServed,
       visits_scheduled: jVisits.filter((v) => v.status === "SCHEDULED").length,
       next_visit: scheduledFuture[0]
         ? { visit_date: scheduledFuture[0].visit_date, slot: scheduledFuture[0].slot }
@@ -1080,6 +1073,20 @@ export async function getInvoiceJob(jobId: string) {
     .reduce((sum, e) => sum + Number(e.amount_naira || 0), 0);
   const servedVisitsCount = visits.filter((v) => v.status === "SERVED").length;
 
+  const invData = ((job.invoice?.data ?? {}) as Record<string, unknown>) || {};
+  const payment: ClientPaymentBreakdown = computeClientPaymentBreakdown({
+    totalNaira: Number(job.invoice_total_naira || 0),
+    rawDepositPct: invData.dep ?? job.deposit_pct,
+    paymentStatus: extractStoredPaymentStatus(job, invData),
+    jobStatus: job.status,
+    servedVisitsCount,
+  });
+
+  const transportEnabled = Boolean(job.transport_support_enabled);
+  const transportNaira = transportEnabled
+    ? Math.max(0, Math.round(Number(job.transport_support_naira || 0)))
+    : 0;
+
   const margin: OrderMarginBreakdown = computeOrderMargin({
     invoiceTotalNaira: Number(job.invoice_total_naira || 0),
     pricePerCleanNaira: Number(job.price_per_clean_naira || 0),
@@ -1091,24 +1098,12 @@ export async function getInvoiceJob(jobId: string) {
     servedVisitsCount,
     paidEarningsNaira,
     unpaidEarningsNaira,
-    transportSupportNaira:
-      job.transport_support_enabled && job.transport_support_naira != null
-        ? Number(job.transport_support_naira)
-        : 0,
-  });
-
-  const invData = ((job.invoice?.data ?? {}) as Record<string, unknown>) || {};
-  const payment: ClientPaymentBreakdown = computeClientPaymentBreakdown({
-    totalNaira: Number(job.invoice_total_naira || 0),
-    rawDepositPct: invData.dep ?? job.deposit_pct,
-    paymentStatus: job.client_payment_status ?? invData.clientPaymentStatus,
+    transportSupportNaira: transportNaira,
     jobStatus: job.status,
+    amountPaidNaira: payment.amountPaidNaira,
+    balanceDueNaira: payment.balanceDueNaira,
+    waivedBalanceNaira: payment.waivedBalanceNaira,
   });
-
-  const transportEnabled = Boolean(job.transport_support_enabled);
-  const transportNaira = transportEnabled
-    ? Math.max(0, Math.round(Number(job.transport_support_naira || 0)))
-    : 0;
 
   return {
     job: {
@@ -1126,6 +1121,7 @@ export async function getInvoiceJob(jobId: string) {
       deposit_pct: payment.depositPct,
       amount_paid_naira: payment.amountPaidNaira,
       balance_due_naira: payment.balanceDueNaira,
+      waived_balance_naira: payment.waivedBalanceNaira,
       payment,
       margin,
       suggested_end: Boolean(
@@ -1232,6 +1228,7 @@ export async function updateInvoiceJobStatus(
     }
   }
 
+  let servedVisitsCount = 0;
   for (const v of visits ?? []) {
     const nextV = targetStatusForUnservedVisit(
       nextStatus,
@@ -1239,6 +1236,7 @@ export async function updateInvoiceJobStatus(
       v.visit_date as string,
       todayIso
     );
+    if (nextV === "SERVED") servedVisitsCount += 1;
     if (nextV !== v.status) {
       await db
         .from("invoice_job_visits")
@@ -1293,19 +1291,20 @@ export async function updateInvoiceJobStatus(
   if (nextStatus === "ENDED") patch.ended_at = nowIso;
   if (nextStatus === "TERMINATED") patch.terminated_at = nowIso;
 
-  // If activating a previously PENDING quote that was still UNPAID, auto-advance to
-  // DEPOSIT_PAID (when deposit < 100%) or FULLY_PAID (when deposit === 100%).
   const invData = ((job.invoice?.data ?? {}) as Record<string, unknown>) || {};
-  let autoAdvancedPayment: ClientPaymentStatus | undefined;
+  const storedPay = extractStoredPaymentStatus(job, invData);
+  let syncedPaymentStatus: ClientPaymentStatus | undefined;
+
   if (job.status === "PENDING" && nextStatus === "ACTIVE") {
-    const currentPay = String(job.client_payment_status ?? invData.clientPaymentStatus ?? "UNPAID").toUpperCase();
+    const currentPay = String(storedPay ?? "UNPAID").toUpperCase();
     if (currentPay === "UNPAID") {
       const nextPay = computeClientPaymentBreakdown({
         totalNaira: Number(job.invoice_total_naira || 0),
         rawDepositPct: invData.dep ?? job.deposit_pct,
         jobStatus: "ACTIVE",
+        servedVisitsCount,
       });
-      autoAdvancedPayment = nextPay.paymentStatus;
+      syncedPaymentStatus = nextPay.paymentStatus;
       patch.client_payment_status = nextPay.paymentStatus;
       patch.deposit_pct = nextPay.depositPct;
       patch.amount_paid_naira = nextPay.amountPaidNaira;
@@ -1313,6 +1312,34 @@ export async function updateInvoiceJobStatus(
       patch.deposit_paid_at = nowIso;
       if (nextPay.paymentStatus === "FULLY_PAID") patch.fully_paid_at = nowIso;
     }
+  } else if (nextStatus === "TERMINATED") {
+    // Preserve whatever money was actually paid (e.g. 50% deposit) and close balance_due_naira to 0.
+    const termPay = computeClientPaymentBreakdown({
+      totalNaira: Number(job.invoice_total_naira || 0),
+      rawDepositPct: invData.dep ?? job.deposit_pct,
+      paymentStatus: storedPay,
+      jobStatus: "TERMINATED",
+      servedVisitsCount,
+    });
+    syncedPaymentStatus = termPay.paymentStatus;
+    patch.client_payment_status = termPay.paymentStatus;
+    patch.deposit_pct = termPay.depositPct;
+    patch.amount_paid_naira = termPay.amountPaidNaira;
+    patch.balance_due_naira = 0;
+  } else if (job.status === "TERMINATED") {
+    // Re-opening a terminated job restores its remaining uncollected balance due.
+    const restoredPay = computeClientPaymentBreakdown({
+      totalNaira: Number(job.invoice_total_naira || 0),
+      rawDepositPct: invData.dep ?? job.deposit_pct,
+      paymentStatus: storedPay,
+      jobStatus: nextStatus,
+      servedVisitsCount,
+    });
+    syncedPaymentStatus = restoredPay.paymentStatus;
+    patch.client_payment_status = restoredPay.paymentStatus;
+    patch.deposit_pct = restoredPay.depositPct;
+    patch.amount_paid_naira = restoredPay.amountPaidNaira;
+    patch.balance_due_naira = restoredPay.balanceDueNaira;
   }
 
   let updRes = await db.from("invoice_jobs").update(patch).eq("id", jobId);
@@ -1329,7 +1356,7 @@ export async function updateInvoiceJobStatus(
     job.invoice_id,
     {
       jobStatus: nextStatus,
-      ...(autoAdvancedPayment ? { clientPaymentStatus: autoAdvancedPayment } : {}),
+      ...(syncedPaymentStatus ? { clientPaymentStatus: syncedPaymentStatus } : {}),
     },
     admin
   );
@@ -1371,19 +1398,9 @@ export async function updateInvoiceJobCleaners(
       ? job.supplies_is_fixed
       : isRegularCleaningService(job.service_name);
 
-  if (isRegular && Array.isArray(teamInput)) {
-    const hasOutside = teamInput.some((t) => String(t.outside_name ?? "").trim().length > 0);
-    if (hasOutside) {
-      throw new AppError(
-        "VALIDATION_ERROR",
-        "Outside cleaners can only be assigned to Deep Cleaning and non-routine services.",
-        400
-      );
-    }
-  }
-
+  const maxCount = isRegular ? 2 : 20;
   let team: TeamMemberAssignment[] = [];
-  if (!isRegular && Array.isArray(teamInput) && teamInput.length > 0) {
+  if (Array.isArray(teamInput) && teamInput.length > 0) {
     const seen = new Set<string>();
     for (const item of teamInput) {
       let cid = String(item.cleaner_id ?? "").trim();
@@ -1395,19 +1412,19 @@ export async function updateInvoiceJobCleaners(
       seen.add(cid);
       const rawPay = item.custom_pay_naira;
       const pay =
-        rawPay !== null && rawPay !== undefined && Number.isFinite(Number(rawPay))
+        !isRegular && rawPay !== null && rawPay !== undefined && Number.isFinite(Number(rawPay))
           ? Math.max(0, Math.round(Number(rawPay)))
           : null;
       team.push({ cleaner_id: cid, custom_pay_naira: pay });
-      if (team.length >= 20) break;
+      if (team.length >= maxCount) break;
     }
   } else {
-    const ids = uniqueCleanUuids(cleanerIdsRaw, isRegular ? 2 : 20);
+    const ids = uniqueCleanUuids(cleanerIdsRaw, maxCount);
     team = ids.map((cid) => ({ cleaner_id: cid, custom_pay_naira: null }));
   }
 
   const cleanerIds = team.map((t) => t.cleaner_id);
-  await validateCleanerIds(cleanerIds, { allowExternal: !isRegular });
+  await validateCleanerIds(cleanerIds, { allowExternal: true });
 
   const hasCustomPay = !isRegular && team.some((t) => t.custom_pay_naira != null);
   const customPoolTotal = hasCustomPay
@@ -1835,6 +1852,14 @@ export async function updateInvoiceJobSupplies(
     }
   }
 
+  const payment = computeClientPaymentBreakdown({
+    totalNaira: Number(job.invoice_total_naira || 0),
+    rawDepositPct: job.deposit_pct,
+    paymentStatus: extractStoredPaymentStatus(job, {}),
+    jobStatus: String(job.status ?? "ACTIVE"),
+    servedVisitsCount: servedVisitIds.length,
+  });
+
   const margin = computeOrderMargin({
     invoiceTotalNaira: Number(job.invoice_total_naira || 0),
     pricePerCleanNaira: Number(job.price_per_clean_naira || 0),
@@ -1846,6 +1871,11 @@ export async function updateInvoiceJobSupplies(
     servedVisitsCount: servedVisitIds.length,
     paidEarningsNaira,
     unpaidEarningsNaira,
+    transportSupportNaira: Number(job.transport_support_naira || 0),
+    jobStatus: String(job.status ?? "ACTIVE"),
+    amountPaidNaira: payment.amountPaidNaira,
+    balanceDueNaira: payment.balanceDueNaira,
+    waivedBalanceNaira: payment.waivedBalanceNaira,
   });
 
   await db.from("audit_logs").insert({

@@ -18,6 +18,7 @@ import {
   isExternalCleanerRecord,
   normalizeDepositPct,
   resolveClientPaymentStatus,
+  extractStoredPaymentStatus,
   computeClientPaymentBreakdown,
   classifyVisitTimelineGroup,
   compareActiveTimelineItems,
@@ -843,6 +844,153 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
 
     expect(plan.removeIds).toEqual(["v4"]);
     expect(plan.toInsert).toEqual([{ date: "2026-12-31", slot: "8am - 12pm" }]);
+  });
+
+  it("uses Paid Monies for revenue & profit, handles half-paid termination (Hilda), and tracks To Be Balanced", () => {
+    // Hilda CLN-007 while ACTIVE: ₦25,000 invoice, 4 visits, 50% paid (₦12,500), 2 visits served @ ₦4,235 = ₦8,470
+    const hildaActive = computeOrderMargin({
+      invoiceTotalNaira: 25000,
+      pricePerCleanNaira: 6250,
+      sessionsCount: 4,
+      suppliesIsFixed: true,
+      suppliesPerVisitNaira: 0,
+      suppliesActualTotalNaira: null,
+      cleanerPoolPerCleanNaira: 4235,
+      servedVisitsCount: 2,
+      paidEarningsNaira: 8470,
+      unpaidEarningsNaira: 0,
+      jobStatus: "ACTIVE",
+      amountPaidNaira: 12500,
+      balanceDueNaira: 12500,
+      waivedBalanceNaira: 0,
+    });
+    expect(hildaActive.invoiceTotalNaira).toBe(25000);
+    expect(hildaActive.revenueNaira).toBe(12500);
+    expect(hildaActive.balanceDueNaira).toBe(12500);
+    expect(hildaActive.cleanerPayoutNaira).toBe(8470);
+    expect(hildaActive.netProfitNaira).toBe(4030);
+    expect(hildaActive.profitMarginPct).toBe(32.2);
+
+    // Hilda TERMINATED: balance due closes to ₦0, unserved ₦12,500 recorded as waivedBalanceNaira
+    const termPay = computeClientPaymentBreakdown({
+      totalNaira: 25000,
+      rawDepositPct: 50,
+      paymentStatus: "DEPOSIT_PAID",
+      jobStatus: "TERMINATED",
+      servedVisitsCount: 2,
+    });
+    expect(termPay.amountPaidNaira).toBe(12500);
+    expect(termPay.balanceDueNaira).toBe(0);
+    expect(termPay.waivedBalanceNaira).toBe(12500);
+
+    const hildaTerminated = computeOrderMargin({
+      invoiceTotalNaira: 25000,
+      pricePerCleanNaira: 6250,
+      sessionsCount: 4,
+      suppliesIsFixed: true,
+      suppliesPerVisitNaira: 0,
+      suppliesActualTotalNaira: null,
+      cleanerPoolPerCleanNaira: 4235,
+      servedVisitsCount: 2,
+      paidEarningsNaira: 8470,
+      unpaidEarningsNaira: 0,
+      jobStatus: "TERMINATED",
+      amountPaidNaira: termPay.amountPaidNaira,
+      balanceDueNaira: termPay.balanceDueNaira,
+      waivedBalanceNaira: termPay.waivedBalanceNaira,
+    });
+    expect(hildaTerminated.revenueNaira).toBe(12500);
+    expect(hildaTerminated.cleanerPayoutNaira).toBe(8470);
+    expect(hildaTerminated.netProfitNaira).toBe(4030);
+    expect(hildaTerminated.balanceDueNaira).toBe(0);
+    expect(hildaTerminated.waivedBalanceNaira).toBe(12500);
+
+    // FULLY_PAID collects full invoice
+    const full = computeOrderMargin({
+      invoiceTotalNaira: 25000,
+      pricePerCleanNaira: 6250,
+      sessionsCount: 4,
+      suppliesIsFixed: true,
+      suppliesPerVisitNaira: 0,
+      suppliesActualTotalNaira: null,
+      cleanerPoolPerCleanNaira: 4235,
+      servedVisitsCount: 4,
+      paidEarningsNaira: 16940,
+      unpaidEarningsNaira: 0,
+      jobStatus: "ENDED",
+      amountPaidNaira: 25000,
+      balanceDueNaira: 0,
+      waivedBalanceNaira: 0,
+    });
+    expect(full.revenueNaira).toBe(25000);
+    expect(full.balanceDueNaira).toBe(0);
+
+    // Legacy TERMINATED with served visits > 0 infers DEPOSIT_PAID / FULLY_PAID instead of UNPAID
+    expect(resolveClientPaymentStatus(undefined, "TERMINATED", 50, 2)).toBe("DEPOSIT_PAID");
+    expect(resolveClientPaymentStatus(undefined, "TERMINATED", 100, 2)).toBe("FULLY_PAID");
+
+    // Pre-0025 sentinel detection: UNPAID with 0/0 amounts & no timestamps on non-PENDING job -> undefined
+    expect(
+      extractStoredPaymentStatus(
+        {
+          status: "ACTIVE",
+          invoice_total_naira: 25000,
+          client_payment_status: "UNPAID",
+          amount_paid_naira: 0,
+          balance_due_naira: 0,
+          deposit_paid_at: null,
+          fully_paid_at: null,
+        },
+        {}
+      )
+    ).toBeUndefined();
+    expect(
+      extractStoredPaymentStatus(
+        {
+          status: "ACTIVE",
+          invoice_total_naira: 25000,
+          client_payment_status: "UNPAID",
+          amount_paid_naira: 0,
+          balance_due_naira: 25000,
+          deposit_paid_at: null,
+          fully_paid_at: null,
+        },
+        {}
+      )
+    ).toBe("UNPAID");
+
+    // Monthly analytics sums toBeBalancedNaira per month
+    const analyticsWithBalance = buildMonthlyAnalytics({
+      currentMonthKey: "2026-12",
+      orders: [
+        { monthKey: "2026-12", revenueNaira: 12500, netProfitNaira: 4030, balanceDueNaira: 12500 },
+        { monthKey: "2026-12", revenueNaira: 30000, netProfitNaira: 9000, balanceDueNaira: 10000 },
+      ],
+      payouts: [],
+      unpaidEarnings: [],
+      onboardings: [],
+      cleaners: [],
+    });
+    const dec = analyticsWithBalance.find((m) => m.monthKey === "2026-12")!;
+    expect(dec.toBeBalancedNaira).toBe(22500);
+
+    // Routine (regular) cleaning accepts outside cleaners in invoiceSaveSchema
+    expect(
+      invoiceSaveSchema.safeParse({
+        num: "CLN-208",
+        data: {
+          client: "Ada Regular",
+          svc: "Residential Home Cleaning",
+          billing: "monthly",
+          jobStatus: "ACTIVE",
+          clientPaymentStatus: "DEPOSIT_PAID",
+          cleanerTeam: [
+            { cleaner_id: "__outside_new__", outside_name: "Tunde Outside", pay_naira: null },
+          ],
+          items: [{ d: "Monthly Residential Cleaning", a: 40000 }],
+        },
+      }).success
+    ).toBe(true);
   });
 });
 

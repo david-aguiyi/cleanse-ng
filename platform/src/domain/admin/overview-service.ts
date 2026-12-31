@@ -12,8 +12,11 @@ import {
   isMissingVariableSuppliesColumnError,
 } from "@/domain/job/invoice-job-service";
 import {
+  computeClientPaymentBreakdown,
   computeOrderMargin,
+  extractStoredPaymentStatus,
   isRegularCleaningService,
+  type ClientPaymentStatus,
   type SuppliesStatus,
 } from "@/domain/job/pricing";
 import { summarizeMonthlyPayouts } from "@/domain/payout/payout-summary";
@@ -98,7 +101,12 @@ export interface OrderFinancialRow {
   transportSupportEnabled: boolean;
   transportSupportNaira: number;
   transportSupportNote: string | null;
-  revenueNaira: number;
+  clientPaymentStatus: ClientPaymentStatus;
+  depositPct: number;
+  invoiceTotalNaira: number;
+  revenueNaira: number; // Paid Monies collected
+  balanceDueNaira: number; // To Be Balanced (0 when FULLY_PAID or TERMINATED)
+  waivedBalanceNaira: number; // Unserved balance waived on TERMINATED
   pricePerCleanNaira: number;
   cleanerPoolPerCleanNaira: number;
   cleanerPayoutNaira: number;
@@ -115,7 +123,10 @@ export interface OrderFinancialRow {
 
 export interface FinancialAggregate {
   orderCount: number;
-  revenueNaira: number;
+  invoicedTotalNaira: number;
+  revenueNaira: number; // Paid Monies collected
+  toBeBalancedNaira: number; // Active uncollected balances
+  toBeBalancedCount: number;
   suppliesTotalNaira: number;
   fixedSuppliesNaira: number;
   variableSuppliesNaira: number;
@@ -231,12 +242,20 @@ function summarizeFinancials(
   rows: OrderFinancialRow[],
   sharedSuppliesTotalNaira: number
 ): FinancialAggregate {
+  let invoicedTotalNaira = 0;
   let revenueNaira = 0;
+  let toBeBalancedNaira = 0;
+  let toBeBalancedCount = 0;
   let transportSupportNaira = 0;
   let cleanerPayoutNaira = 0;
 
   for (const r of rows) {
+    invoicedTotalNaira += r.invoiceTotalNaira;
     revenueNaira += r.revenueNaira;
+    if (r.balanceDueNaira > 0) {
+      toBeBalancedNaira += r.balanceDueNaira;
+      toBeBalancedCount += 1;
+    }
     transportSupportNaira += r.transportSupportNaira;
     cleanerPayoutNaira += r.cleanerPayoutNaira;
   }
@@ -250,7 +269,10 @@ function summarizeFinancials(
 
   return {
     orderCount: rows.length,
+    invoicedTotalNaira,
     revenueNaira,
+    toBeBalancedNaira,
+    toBeBalancedCount,
     suppliesTotalNaira,
     fixedSuppliesNaira: 0,
     variableSuppliesNaira: suppliesTotalNaira,
@@ -276,9 +298,9 @@ async function loadAdminOverviewData(): Promise<AdminOverviewData> {
   const currentMonthKey = todayIso.slice(0, 7);
 
   const JOB_SELECT_FULL =
-    "id, invoice_number, status, client_name, client_area, service_name, property_bedrooms, billing, sessions_count, contract_start, contract_end, invoice_total_naira, price_per_clean_naira, supplies_per_visit_naira, cleaner_pool_per_clean_naira, supplies_is_fixed, supplies_actual_total_naira, supplies_finalized_at, supplies_notes, transport_support_enabled, transport_support_naira, transport_support_note, created_at, updated_at, invoice_job_cleaners(slot_order, cleaner:cleaners(id, cleaner_code, full_name)), invoice_job_visits(id, visit_date, slot, status, cleaner_visit_earnings(amount_naira, payout_id))";
+    "id, invoice_number, status, client_name, client_area, service_name, property_bedrooms, billing, sessions_count, contract_start, contract_end, invoice_total_naira, price_per_clean_naira, supplies_per_visit_naira, cleaner_pool_per_clean_naira, supplies_is_fixed, supplies_actual_total_naira, supplies_finalized_at, supplies_notes, transport_support_enabled, transport_support_naira, transport_support_note, client_payment_status, deposit_pct, amount_paid_naira, balance_due_naira, deposit_paid_at, fully_paid_at, created_at, updated_at, invoice:invoices(data), invoice_job_cleaners(slot_order, cleaner:cleaners(id, cleaner_code, full_name)), invoice_job_visits(id, visit_date, slot, status, cleaner_visit_earnings(amount_naira, payout_id))";
   const JOB_SELECT_LEGACY =
-    "id, invoice_number, status, client_name, client_area, service_name, property_bedrooms, billing, sessions_count, contract_start, contract_end, invoice_total_naira, price_per_clean_naira, supplies_per_visit_naira, cleaner_pool_per_clean_naira, created_at, updated_at, invoice_job_cleaners(slot_order, cleaner:cleaners(id, cleaner_code, full_name)), invoice_job_visits(id, visit_date, slot, status, cleaner_visit_earnings(amount_naira, payout_id))";
+    "id, invoice_number, status, client_name, client_area, service_name, property_bedrooms, billing, sessions_count, contract_start, contract_end, invoice_total_naira, price_per_clean_naira, supplies_per_visit_naira, cleaner_pool_per_clean_naira, created_at, updated_at, invoice:invoices(data), invoice_job_cleaners(slot_order, cleaner:cleaners(id, cleaner_code, full_name)), invoice_job_visits(id, visit_date, slot, status, cleaner_visit_earnings(amount_naira, payout_id))";
 
   const [
     initialJobsRes,
@@ -586,8 +608,29 @@ async function loadAdminOverviewData(): Promise<AdminOverviewData> {
         ? Math.max(0, Math.round(Number(j.transport_support_naira || 0)))
         : 0;
 
+      const invoiceTotalNaira = Math.max(0, Math.round(Number(j.invoice_total_naira || 0)));
+      const invData = ((j.invoice?.data ?? {}) as Record<string, unknown>) || {};
+      const pay = computeClientPaymentBreakdown({
+        totalNaira: invoiceTotalNaira,
+        rawDepositPct: invData.dep ?? j.deposit_pct,
+        paymentStatus: extractStoredPaymentStatus(j, invData),
+        jobStatus: j.status,
+        servedVisitsCount: visitsServed,
+      });
+
+      // Omit zero-activity terminated quotes (unpaid, 0 served visits, 0 transport) from confirmed financials.
+      if (
+        j.status === "TERMINATED" &&
+        pay.amountPaidNaira === 0 &&
+        visitsServed === 0 &&
+        earn.paid + earn.unpaid === 0 &&
+        transportSupportNaira === 0
+      ) {
+        return null;
+      }
+
       const margin = computeOrderMargin({
-        invoiceTotalNaira: Number(j.invoice_total_naira || 0),
+        invoiceTotalNaira,
         pricePerCleanNaira: Number(j.price_per_clean_naira || 0),
         sessionsCount,
         suppliesIsFixed,
@@ -598,6 +641,10 @@ async function loadAdminOverviewData(): Promise<AdminOverviewData> {
         paidEarningsNaira: earn.paid,
         unpaidEarningsNaira: earn.unpaid,
         transportSupportNaira,
+        jobStatus: j.status,
+        amountPaidNaira: pay.amountPaidNaira,
+        balanceDueNaira: pay.balanceDueNaira,
+        waivedBalanceNaira: pay.waivedBalanceNaira,
       });
 
       const dateSource = String(j.contract_start || j.created_at || todayIso);
@@ -627,7 +674,12 @@ async function loadAdminOverviewData(): Promise<AdminOverviewData> {
         transportSupportEnabled,
         transportSupportNaira,
         transportSupportNote: (j.transport_support_note as string | null) ?? null,
+        clientPaymentStatus: pay.paymentStatus,
+        depositPct: pay.depositPct,
+        invoiceTotalNaira,
         revenueNaira: margin.revenueNaira,
+        balanceDueNaira: margin.balanceDueNaira,
+        waivedBalanceNaira: margin.waivedBalanceNaira,
         pricePerCleanNaira: Number(j.price_per_clean_naira || 0),
         cleanerPoolPerCleanNaira: Number(j.cleaner_pool_per_clean_naira || 0),
         cleanerPayoutNaira: margin.cleanerPayoutNaira,
@@ -640,8 +692,9 @@ async function loadAdminOverviewData(): Promise<AdminOverviewData> {
         paidEarningsNaira: earn.paid,
         unpaidEarningsNaira: earn.unpaid,
         hasLockedPayoutOverride: margin.hasLockedPayoutOverride,
-      };
+      } satisfies OrderFinancialRow;
     })
+    .filter((row): row is OrderFinancialRow => row !== null)
     .sort((a, b) =>
       (b.invoiceNumber || "").localeCompare(a.invoiceNumber || "", undefined, {
         numeric: true,

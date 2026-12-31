@@ -143,21 +143,37 @@ export default async function AdminJobDetailPage({ params }: { params: { id: str
         <div className="card">
           <h3>Economics, Supplies &amp; Margin</h3>
           <div className="kv">
-            <span className="k">Invoice Total ({job.sessions_count} cleans)</span>
+            <span className="k">Contract Invoice Total ({job.sessions_count} cleans)</span>
             <strong>{nairaAmount(job.invoice_total_naira)}</strong>
           </div>
           <div className="kv">
-            <span className="k">Client Payment Status</span>
+            <span className="k">Paid Monies Collected</span>
             <span>
               {job.client_payment_status === "FULLY_PAID" ? (
                 <span className="ops-status tone-green">100% Paid ({nairaAmount(job.amount_paid_naira)})</span>
               ) : job.client_payment_status === "DEPOSIT_PAID" ? (
                 <span className="ops-status tone-amber">
-                  {job.deposit_pct}% Paid ({nairaAmount(job.amount_paid_naira)}) · Request{" "}
-                  {nairaAmount(job.balance_due_naira)}
+                  {job.deposit_pct}% Paid ({nairaAmount(job.amount_paid_naira)})
                 </span>
               ) : (
-                <span className="ops-status tone-red">Unpaid · Request {nairaAmount(job.balance_due_naira)}</span>
+                <span className="ops-status tone-red">Unpaid (₦0 collected)</span>
+              )}
+            </span>
+          </div>
+          <div className="kv">
+            <span className="k">To Be Balanced</span>
+            <span>
+              {job.status === "TERMINATED" ? (
+                <span className="muted" style={{ fontWeight: 600 }}>
+                  ₦0
+                  {job.waived_balance_naira > 0
+                    ? ` · ${nairaAmount(job.waived_balance_naira)} unserved waived on termination`
+                    : " (Terminated)"}
+                </span>
+              ) : job.balance_due_naira > 0 ? (
+                <strong style={{ color: "#92400E" }}>{nairaAmount(job.balance_due_naira)}</strong>
+              ) : (
+                <span style={{ color: "#065f46", fontWeight: 600 }}>₦0 (Cleared)</span>
               )}
             </span>
           </div>
@@ -172,13 +188,13 @@ export default async function AdminJobDetailPage({ params }: { params: { id: str
             </span>
           </div>
           <div className="kv">
-            <span className="k">{job.uses_custom_pay ? "Worker Pay (Custom)" : "70% Cleaner Cut (Full Invoice)"}</span>
+            <span className="k">{job.uses_custom_pay ? "Worker Pay (Custom)" : "70% Cleaner Cut"}</span>
             <strong style={{ color: "var(--primary-purple)" }}>
               {nairaAmount(job.cleaner_pool_per_clean_naira)} / clean
             </strong>
           </div>
           <div className="kv">
-            <span className="k">Full Plan Cleaner Pool ({job.sessions_count} cleans)</span>
+            <span className="k">Cleaner Cut (on Paid / Served)</span>
             <strong>{nairaAmount(job.margin.cleanerPayoutNaira)}</strong>
           </div>
           <div className="kv">
@@ -195,7 +211,7 @@ export default async function AdminJobDetailPage({ params }: { params: { id: str
             </span>
           </div>
           <div className="kv">
-            <span className="k">Cleanse Contribution &amp; Margin</span>
+            <span className="k">Cleanse Contribution (on Paid)</span>
             <strong style={{ color: job.margin.netProfitNaira >= 0 ? "#065f46" : "#991b1b" }}>
               {nairaAmount(job.margin.netProfitNaira)} ({job.margin.profitMarginPct}%)
             </strong>
@@ -223,6 +239,7 @@ export default async function AdminJobDetailPage({ params }: { params: { id: str
         depositPct={Number(job.deposit_pct || 50)}
         amountPaidNaira={Number(job.amount_paid_naira || 0)}
         balanceDueNaira={Number(job.balance_due_naira || 0)}
+        waivedBalanceNaira={Number(job.waived_balance_naira || 0)}
         propertyBedrooms={Math.max(1, Number(job.property_bedrooms || 1))}
         suppliesIsFixed={Boolean(job.supplies_is_fixed)}
         suppliesActualTotalNaira={job.supplies_actual_total_naira ?? null}

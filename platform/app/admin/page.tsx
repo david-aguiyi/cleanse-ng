@@ -86,14 +86,27 @@ export default async function AdminOverviewPage() {
         </Link>
 
         <Link href="#profit-margin" className="ops-kpi-card is-hero">
-          <span className="ops-kpi-label">Cleanse Net Profit</span>
+          <span className="ops-kpi-label">Cleanse Net Profit (on Paid)</span>
           <span className="ops-kpi-value">{nairaAmount(headlineFin.netProfitNaira)}</span>
           <span className="ops-kpi-sub">
+            Paid: <strong>{nairaAmount(headlineFin.revenueNaira)}</strong> ·{" "}
             <strong>{headlineFin.profitMarginPct}%</strong> margin · Supplies:{" "}
             {nairaAmount(headlineFin.suppliesTotalNaira)}
             {headlineFin.transportSupportNaira > 0
               ? ` · Transport: ${nairaAmount(headlineFin.transportSupportNaira)}`
               : ""}
+          </span>
+        </Link>
+
+        <Link
+          href={headlineFin.toBeBalancedCount > 0 ? "/admin/jobs?filter=balance_due" : "#profit-margin"}
+          className={`ops-kpi-card ${headlineFin.toBeBalancedNaira > 0 ? "is-warn" : ""}`}
+        >
+          <span className="ops-kpi-label">To Be Balanced</span>
+          <span className="ops-kpi-value">{nairaAmount(headlineFin.toBeBalancedNaira)}</span>
+          <span className="ops-kpi-sub">
+            {headlineFin.toBeBalancedCount} {headlineFin.toBeBalancedCount === 1 ? "order" : "orders"} awaiting balance ·{" "}
+            Invoiced: {nairaAmount(headlineFin.invoicedTotalNaira)}
           </span>
         </Link>
       </div>

@@ -352,6 +352,7 @@ export default async function AdminJobsPage({
           totalNaira: job.invoice_total_naira,
           amountPaidNaira: job.amount_paid_naira,
           balanceDueNaira: job.balance_due_naira,
+          waivedBalanceNaira: job.waived_balance_naira ?? 0,
           paidPct:
             job.client_payment_status === "FULLY_PAID"
               ? 100
