@@ -75,6 +75,18 @@ export function isRegularCleaningService(serviceName?: string | null): boolean {
   return REGULAR_SERVICE_NAMES.has(normalized);
 }
 
+export type ServiceCategory = "ROUTINE" | "DEEP_POST_CONSTRUCTION";
+
+export function getServiceCategory(
+  serviceName?: string | null,
+  suppliesIsFixed?: boolean | null
+): ServiceCategory {
+  if (typeof suppliesIsFixed === "boolean") {
+    return suppliesIsFixed ? "ROUTINE" : "DEEP_POST_CONSTRUCTION";
+  }
+  return isRegularCleaningService(serviceName) ? "ROUTINE" : "DEEP_POST_CONSTRUCTION";
+}
+
 /**
  * Pooled Supplies Model:
  * Supplies are no longer deducted per job before the 70% cleaner split.

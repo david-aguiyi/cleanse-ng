@@ -10,6 +10,7 @@ import {
   computeInvoiceJobEconomics,
   computeOrderMargin,
   isRegularCleaningService,
+  getServiceCategory,
   isJobActiveForCalendar,
   targetStatusForUnservedVisit,
   selectEarningsForSettlement,
@@ -991,6 +992,45 @@ describe("Jobs, Supplies, 70% Pool & Settlement Rules", () => {
         },
       }).success
     ).toBe(true);
+  });
+
+  it("separates Routine Cleaning money from Deep & Post-Construction money in category and monthly analytics", () => {
+    expect(getServiceCategory("Residential Home Cleaning")).toBe("ROUTINE");
+    expect(getServiceCategory("Routine Cleaning")).toBe("ROUTINE");
+    expect(getServiceCategory("Deep Cleaning")).toBe("DEEP_POST_CONSTRUCTION");
+    expect(getServiceCategory("Post-Construction Cleaning")).toBe("DEEP_POST_CONSTRUCTION");
+    expect(getServiceCategory("Move-in Cleaning")).toBe("DEEP_POST_CONSTRUCTION");
+    expect(getServiceCategory("Custom Service", false)).toBe("DEEP_POST_CONSTRUCTION");
+
+    const series = buildMonthlyAnalytics({
+      currentMonthKey: "2026-12",
+      orders: [
+        {
+          monthKey: "2026-12",
+          revenueNaira: 25000,
+          netProfitNaira: 8060,
+          serviceCategory: "ROUTINE",
+        },
+        {
+          monthKey: "2026-12",
+          revenueNaira: 120000,
+          netProfitNaira: 45000,
+          serviceCategory: "DEEP_POST_CONSTRUCTION",
+        },
+      ],
+      payouts: [],
+      unpaidEarnings: [],
+      onboardings: [],
+      cleaners: [],
+    });
+
+    const dec = series.find((m) => m.monthKey === "2026-12")!;
+    expect(dec.routineOrdersCount).toBe(1);
+    expect(dec.routineRevenueNaira).toBe(25000);
+    expect(dec.routineProfitNaira).toBe(8060);
+    expect(dec.deepOrdersCount).toBe(1);
+    expect(dec.deepRevenueNaira).toBe(120000);
+    expect(dec.deepProfitNaira).toBe(45000);
   });
 });
 

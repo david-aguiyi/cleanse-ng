@@ -8,6 +8,7 @@ import StatusBadge from "./_components/StatusBadge";
 import { humanJobStatus, nairaAmount, shortDate } from "./format";
 
 type PeriodScope = "all" | "month";
+type ServiceScope = "all" | "ROUTINE" | "DEEP_POST_CONSTRUCTION";
 type BalanceFilter = "all" | "to_be_balanced" | "terminated";
 
 interface Props {
@@ -44,6 +45,7 @@ export default function OrderFinancialsPanel({
 }: Props) {
   const router = useRouter();
   const [period, setPeriod] = useState<PeriodScope>("all");
+  const [serviceScope, setServiceScope] = useState<ServiceScope>("all");
   const [balanceFilter, setBalanceFilter] = useState<BalanceFilter>("all");
 
   // Add purchase form state
@@ -67,6 +69,36 @@ export default function OrderFinancialsPanel({
     [orders, period, currentMonthKey]
   );
 
+  const categoryOrders = useMemo(
+    () =>
+      serviceScope === "all"
+        ? periodOrders
+        : periodOrders.filter((o) => o.serviceCategory === serviceScope),
+    [periodOrders, serviceScope]
+  );
+
+  const serviceSplit = useMemo(() => {
+    const calc = (rows: OrderFinancialRow[]) => {
+      let paid = 0;
+      let toBeBalanced = 0;
+      let cleanerPay = 0;
+      let transport = 0;
+      for (const o of rows) {
+        paid += o.revenueNaira;
+        toBeBalanced += o.balanceDueNaira;
+        cleanerPay += o.cleanerPayoutNaira;
+        transport += o.transportSupportNaira;
+      }
+      const contribution = paid - cleanerPay - transport;
+      const marginPct = paid > 0 ? Math.round((contribution / paid) * 1000) / 10 : 0;
+      return { count: rows.length, paid, toBeBalanced, cleanerPay, transport, contribution, marginPct };
+    };
+    return {
+      routine: calc(periodOrders.filter((o) => o.serviceCategory === "ROUTINE")),
+      deep: calc(periodOrders.filter((o) => o.serviceCategory === "DEEP_POST_CONSTRUCTION")),
+    };
+  }, [periodOrders]);
+
   const periodSupplies = useMemo(
     () =>
       period === "month"
@@ -83,7 +115,7 @@ export default function OrderFinancialsPanel({
     let terminatedCount = 0;
     let cleanerPay = 0;
     let transport = 0;
-    for (const o of periodOrders) {
+    for (const o of categoryOrders) {
       revenue += o.revenueNaira;
       invoicedTotal += o.invoiceTotalNaira;
       toBeBalanced += o.balanceDueNaira;
@@ -92,7 +124,8 @@ export default function OrderFinancialsPanel({
       cleanerPay += o.cleanerPayoutNaira;
       transport += o.transportSupportNaira;
     }
-    const supplies = periodSupplies.reduce((sum, s) => sum + s.amount_naira, 0);
+    const pooledSupplies = periodSupplies.reduce((sum, s) => sum + s.amount_naira, 0);
+    const supplies = serviceScope === "all" ? pooledSupplies : 0;
     const contributionBeforeSupplies = revenue - cleanerPay - transport;
     const netProfit = contributionBeforeSupplies - supplies;
     const marginPct = revenue > 0 ? Math.round((netProfit / revenue) * 1000) / 10 : 0;
@@ -106,22 +139,23 @@ export default function OrderFinancialsPanel({
       cleanerPay,
       transport,
       supplies,
+      pooledSupplies,
       suppliesPct,
       contributionBeforeSupplies,
       netProfit,
       marginPct,
     };
-  }, [periodOrders, periodSupplies]);
+  }, [categoryOrders, periodSupplies, serviceScope]);
 
   const filteredOrders = useMemo(() => {
     if (balanceFilter === "to_be_balanced") {
-      return periodOrders.filter((o) => o.balanceDueNaira > 0);
+      return categoryOrders.filter((o) => o.balanceDueNaira > 0);
     }
     if (balanceFilter === "terminated") {
-      return periodOrders.filter((o) => o.status === "TERMINATED");
+      return categoryOrders.filter((o) => o.status === "TERMINATED");
     }
-    return periodOrders;
-  }, [periodOrders, balanceFilter]);
+    return categoryOrders;
+  }, [categoryOrders, balanceFilter]);
 
   async function handleAddSupply(e: React.FormEvent) {
     e.preventDefault();
@@ -551,24 +585,131 @@ export default function OrderFinancialsPanel({
 
       {/* SECTION 2: PROFIT MARGIN BY ORDER & OVERALL NET PROFIT */}
       <section className="ops-fin-card" id="profit-margin">
-        <div className="ops-fin-head">
+        <div className="ops-fin-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
           <div>
             <div className="ops-section-eyebrow">Section 2 · Profitability</div>
             <h3 className="ops-section-title">Profit Margin per Order &amp; Net Profit</h3>
             <p className="muted" style={{ margin: "3px 0 0", fontSize: 13 }}>
-              Each order counts <strong>Paid Monies</strong> actually collected minus Cleaner Cut (on paid/served
-              visits) and optional Transport Support. Uncollected client balances are tracked separately in{" "}
-              <strong>To Be Balanced</strong>.
+              Routine Cleaning money (recurring 70% pool) is separated from Deep &amp; Post-Construction money
+              (one-off/custom worker pay). Counts <strong>Paid Monies</strong> collected minus Cleaner Cut &amp;
+              Transport.
             </p>
           </div>
+          <div className="ops-segment" role="group" aria-label="Service category filter">
+            <button
+              type="button"
+              className={`ops-segment-btn ${serviceScope === "all" ? "is-active" : ""}`}
+              onClick={() => setServiceScope("all")}
+            >
+              All ({periodOrders.length})
+            </button>
+            <button
+              type="button"
+              className={`ops-segment-btn ${serviceScope === "ROUTINE" ? "is-active" : ""}`}
+              onClick={() => setServiceScope("ROUTINE")}
+            >
+              Routine ({serviceSplit.routine.count})
+            </button>
+            <button
+              type="button"
+              className={`ops-segment-btn ${serviceScope === "DEEP_POST_CONSTRUCTION" ? "is-active" : ""}`}
+              onClick={() => setServiceScope("DEEP_POST_CONSTRUCTION")}
+            >
+              Deep &amp; Post-Con ({serviceSplit.deep.count})
+            </button>
+          </div>
+        </div>
+
+        {/* Routine vs Deep & Post-Construction Money Split */}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+            gap: 12,
+            marginBottom: 14,
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setServiceScope((prev) => (prev === "ROUTINE" ? "all" : "ROUTINE"))}
+            style={{
+              textAlign: "left",
+              cursor: "pointer",
+              padding: "14px 16px",
+              borderRadius: 12,
+              border: serviceScope === "ROUTINE" ? "2px solid #3A1D6D" : "1px solid var(--border)",
+              background: serviceScope === "ROUTINE" ? "#F5F0FF" : "#FAF9FC",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: "#3A1D6D" }}>
+                Routine Cleaning Money
+              </span>
+              <span className="pill neutral">{serviceSplit.routine.count} orders</span>
+            </div>
+            <div style={{ fontFamily: "var(--font-header)", fontSize: 22, fontWeight: 800, color: "#1A0D33", marginTop: 4 }}>
+              {nairaAmount(serviceSplit.routine.paid)}
+              <span className="muted" style={{ fontSize: 12.5, fontWeight: 600, marginLeft: 6 }}>paid</span>
+            </div>
+            <div className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>
+              Cleaners: -{nairaAmount(serviceSplit.routine.cleanerPay)} · Contribution:{" "}
+              <strong style={{ color: "#065f46" }}>
+                {nairaAmount(serviceSplit.routine.contribution)} ({serviceSplit.routine.marginPct}%)
+              </strong>
+              {serviceSplit.routine.toBeBalanced > 0 && (
+                <> · To balance: <strong style={{ color: "#92400E" }}>{nairaAmount(serviceSplit.routine.toBeBalanced)}</strong></>
+              )}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setServiceScope((prev) => (prev === "DEEP_POST_CONSTRUCTION" ? "all" : "DEEP_POST_CONSTRUCTION"))
+            }
+            style={{
+              textAlign: "left",
+              cursor: "pointer",
+              padding: "14px 16px",
+              borderRadius: 12,
+              border: serviceScope === "DEEP_POST_CONSTRUCTION" ? "2px solid #92400E" : "1px solid #FDE68A",
+              background: serviceScope === "DEEP_POST_CONSTRUCTION" ? "#FEF3C7" : "#FFFBEB",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: "#92400E" }}>
+                Deep &amp; Post-Construction Money
+              </span>
+              <span className="pill neutral">{serviceSplit.deep.count} orders</span>
+            </div>
+            <div style={{ fontFamily: "var(--font-header)", fontSize: 22, fontWeight: 800, color: "#1A0D33", marginTop: 4 }}>
+              {nairaAmount(serviceSplit.deep.paid)}
+              <span className="muted" style={{ fontSize: 12.5, fontWeight: 600, marginLeft: 6 }}>paid</span>
+            </div>
+            <div className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>
+              Workers: -{nairaAmount(serviceSplit.deep.cleanerPay)} · Contribution:{" "}
+              <strong style={{ color: "#065f46" }}>
+                {nairaAmount(serviceSplit.deep.contribution)} ({serviceSplit.deep.marginPct}%)
+              </strong>
+              {serviceSplit.deep.toBeBalanced > 0 && (
+                <> · To balance: <strong style={{ color: "#92400E" }}>{nairaAmount(serviceSplit.deep.toBeBalanced)}</strong></>
+              )}
+            </div>
+          </button>
         </div>
 
         <div className="ops-fin-strip">
           <div className="ops-fin-stat">
-            <span className="ops-fin-stat-label">Paid Monies (Collected)</span>
+            <span className="ops-fin-stat-label">
+              {serviceScope === "ROUTINE"
+                ? "Routine Paid Monies"
+                : serviceScope === "DEEP_POST_CONSTRUCTION"
+                  ? "Deep/Post-Con Paid Monies"
+                  : "Paid Monies (Collected)"}
+            </span>
             <span className="ops-fin-stat-val">{nairaAmount(summary.revenue)}</span>
             <span className="ops-fin-stat-sub">
-              of {nairaAmount(summary.invoicedTotal)} invoiced ({periodOrders.length} orders)
+              of {nairaAmount(summary.invoicedTotal)} invoiced ({categoryOrders.length} orders)
             </span>
           </div>
           <button
@@ -597,17 +738,23 @@ export default function OrderFinancialsPanel({
             </span>
           </button>
           <div className="ops-fin-stat">
-            <span className="ops-fin-stat-label">Cleaner + Transport + Supplies</span>
+            <span className="ops-fin-stat-label">
+              {serviceScope === "all" ? "Cleaner + Transport + Supplies" : "Cleaner + Transport"}
+            </span>
             <span className="ops-fin-stat-val">
               {nairaAmount(summary.cleanerPay + summary.transport + summary.supplies)}
             </span>
             <span className="ops-fin-stat-sub">
-              Cleaners {nairaAmount(summary.cleanerPay)} · Transport {nairaAmount(summary.transport)} · Supplies{" "}
-              {nairaAmount(summary.supplies)}
+              Cleaners {nairaAmount(summary.cleanerPay)} · Transport {nairaAmount(summary.transport)}
+              {serviceScope === "all"
+                ? ` · Supplies ${nairaAmount(summary.supplies)}`
+                : ` · Shared supplies (${nairaAmount(summary.pooledSupplies)}) under All`}
             </span>
           </div>
           <div className="ops-fin-stat is-accent">
-            <span className="ops-fin-stat-label">Cleanse Net Profit (on Paid)</span>
+            <span className="ops-fin-stat-label">
+              {serviceScope === "all" ? "Cleanse Net Profit (on Paid)" : "Category Contribution (Before Supplies)"}
+            </span>
             <span className="ops-fin-stat-val">{nairaAmount(summary.netProfit)}</span>
             <span className="ops-fin-stat-sub">
               <strong>{summary.marginPct}%</strong> margin on paid monies
@@ -623,7 +770,7 @@ export default function OrderFinancialsPanel({
             className={`ops-chip ${balanceFilter === "all" ? "is-active" : ""}`}
             onClick={() => setBalanceFilter("all")}
           >
-            All ({periodOrders.length})
+            All ({categoryOrders.length})
           </button>
           <button
             type="button"
@@ -672,18 +819,32 @@ export default function OrderFinancialsPanel({
                 return (
                   <tr key={row.jobId}>
                     <td>
-                      <Link
-                        href={`/admin/jobs/${row.jobId}`}
-                        prefetch={true}
-                        style={{
-                          fontFamily: "var(--font-header)",
-                          fontWeight: 600,
-                          color: "var(--primary-purple)",
-                          textDecoration: "none",
-                        }}
-                      >
-                        {row.invoiceNumber}
-                      </Link>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        <Link
+                          href={`/admin/jobs/${row.jobId}`}
+                          prefetch={true}
+                          style={{
+                            fontFamily: "var(--font-header)",
+                            fontWeight: 600,
+                            color: "var(--primary-purple)",
+                            textDecoration: "none",
+                          }}
+                        >
+                          {row.invoiceNumber}
+                        </Link>
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            padding: "1px 6px",
+                            borderRadius: 999,
+                            background: row.serviceCategory === "ROUTINE" ? "#F3EEFF" : "#FEF3C7",
+                            color: row.serviceCategory === "ROUTINE" ? "#3A1D6D" : "#92400E",
+                          }}
+                        >
+                          {row.serviceCategory === "ROUTINE" ? "Routine" : "Deep / Post-Con"}
+                        </span>
+                      </div>
                       <div style={{ fontWeight: 700, fontSize: 13.5, color: "var(--deep-purple)" }}>
                         {row.clientName}
                       </div>
@@ -794,10 +955,16 @@ export default function OrderFinancialsPanel({
                 );
               })}
             </tbody>
-            {periodOrders.length > 0 && (
+            {categoryOrders.length > 0 && (
               <tfoot>
                 <tr>
-                  <td colSpan={2}>Subtotal (before shared supplies)</td>
+                  <td colSpan={2}>
+                    {serviceScope === "all"
+                      ? "Subtotal (before shared supplies)"
+                      : serviceScope === "ROUTINE"
+                        ? "Routine Cleaning Total (before shared supplies)"
+                        : "Deep & Post-Construction Total (before shared supplies)"}
+                  </td>
                   <td className="ops-num">{nairaAmount(summary.revenue)}</td>
                   <td className="ops-num" style={{ color: summary.toBeBalanced > 0 ? "#92400E" : undefined }}>
                     {nairaAmount(summary.toBeBalanced)}
@@ -811,21 +978,25 @@ export default function OrderFinancialsPanel({
                       : "0%"}
                   </td>
                 </tr>
-                <tr>
-                  <td colSpan={6}>Less: Pooled Supplies Spend ({periodSupplies.length} purchases)</td>
-                  <td className="ops-num" style={{ color: "#991b1b" }}>-{nairaAmount(summary.supplies)}</td>
-                  <td className="ops-num">-{summary.suppliesPct}%</td>
-                </tr>
-                <tr>
-                  <td colSpan={6}>Final Cleanse Net Profit (on Paid Monies)</td>
-                  <td
-                    className="ops-num"
-                    style={{ color: summary.netProfit >= 0 ? "#065f46" : "#991b1b", fontSize: 15 }}
-                  >
-                    {nairaAmount(summary.netProfit)}
-                  </td>
-                  <td className="ops-num" style={{ fontSize: 15 }}>{summary.marginPct}%</td>
-                </tr>
+                {serviceScope === "all" && (
+                  <>
+                    <tr>
+                      <td colSpan={6}>Less: Pooled Supplies Spend ({periodSupplies.length} purchases)</td>
+                      <td className="ops-num" style={{ color: "#991b1b" }}>-{nairaAmount(summary.supplies)}</td>
+                      <td className="ops-num">-{summary.suppliesPct}%</td>
+                    </tr>
+                    <tr>
+                      <td colSpan={6}>Final Cleanse Net Profit (on Paid Monies)</td>
+                      <td
+                        className="ops-num"
+                        style={{ color: summary.netProfit >= 0 ? "#065f46" : "#991b1b", fontSize: 15 }}
+                      >
+                        {nairaAmount(summary.netProfit)}
+                      </td>
+                      <td className="ops-num" style={{ fontSize: 15 }}>{summary.marginPct}%</td>
+                    </tr>
+                  </>
+                )}
               </tfoot>
             )}
           </table>

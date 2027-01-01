@@ -8,7 +8,9 @@ import {
   classifyVisitTimelineGroup,
   compareActiveTimelineItems,
   computeClientPaymentBreakdown,
+  getServiceCategory,
   type ClientPaymentBreakdown,
+  type ServiceCategory,
   type TimelineGroupKey,
 } from "@/domain/job/pricing";
 import {
@@ -109,6 +111,7 @@ interface EnrichedInvoiceItem {
   nextVisit: { visit_date: string; slot: string } | null;
   timelineGroup: TimelineGroupKey;
   serviceName: string;
+  serviceCategory: ServiceCategory;
   bedrooms: number;
   billing: string;
   visitsServed: number;
@@ -317,7 +320,7 @@ function renderTimelineCard(item: EnrichedInvoiceItem, today: string) {
 export default async function AdminJobsPage({
   searchParams,
 }: {
-  searchParams: { q?: string; filter?: string };
+  searchParams: { q?: string; filter?: string; service?: string };
 }) {
   const admin = await getAdminContext();
   if (!admin) redirect("/admin/login?next=/admin/jobs");
@@ -325,6 +328,9 @@ export default async function AdminJobsPage({
   const filter = (FILTER_TABS.some((t) => t.id === searchParams.filter)
     ? searchParams.filter
     : "timeline") as FilterId;
+  const rawService = String(searchParams.service ?? "all").toLowerCase();
+  const serviceFilter: "all" | "routine" | "deep" =
+    rawService === "routine" ? "routine" : rawService === "deep" ? "deep" : "all";
 
   const [invoices, jobsResult, navCounts] = await Promise.all([
     listInvoices(searchParams.q),
@@ -390,6 +396,7 @@ export default async function AdminJobsPage({
       nextVisit,
       timelineGroup: classifyVisitTimelineGroup(nextVisit?.visit_date, today),
       serviceName,
+      serviceCategory: getServiceCategory(serviceName),
       bedrooms: job?.property_bedrooms ?? Math.max(1, Number(data.beds || 1)),
       billing: job?.billing ?? String(data.billing || "monthly"),
       visitsServed: job?.visits_served ?? 0,
@@ -399,7 +406,22 @@ export default async function AdminJobsPage({
     };
   });
 
-  const activeItems = enriched
+  const serviceCounts = {
+    all: enriched.length,
+    routine: enriched.filter((e) => e.serviceCategory === "ROUTINE").length,
+    deep: enriched.filter((e) => e.serviceCategory === "DEEP_POST_CONSTRUCTION").length,
+  };
+
+  const scopedEnriched =
+    serviceFilter === "all"
+      ? enriched
+      : enriched.filter((e) =>
+          serviceFilter === "routine"
+            ? e.serviceCategory === "ROUTINE"
+            : e.serviceCategory === "DEEP_POST_CONSTRUCTION"
+        );
+
+  const activeItems = scopedEnriched
     .filter((e) => e.bucket === "active")
     .sort((a, b) =>
       compareActiveTimelineItems(
@@ -419,7 +441,7 @@ export default async function AdminJobsPage({
       )
     );
 
-  const balanceDueItems = enriched
+  const balanceDueItems = scopedEnriched
     .filter(
       (e) =>
         e.payment.paymentStatus === "DEPOSIT_PAID" &&
@@ -447,9 +469,9 @@ export default async function AdminJobsPage({
   const counts: Record<FilterId, number> = {
     timeline: activeItems.length,
     balance_due: balanceDueItems.length,
-    pending: enriched.filter((e) => e.bucket === "pending").length,
-    ended: enriched.filter((e) => e.bucket === "ended").length,
-    all: enriched.length,
+    pending: scopedEnriched.filter((e) => e.bucket === "pending").length,
+    ended: scopedEnriched.filter((e) => e.bucket === "ended").length,
+    all: scopedEnriched.length,
   };
 
   const todayAndTomorrowCount = activeItems.filter(
@@ -466,10 +488,10 @@ export default async function AdminJobsPage({
 
   const tableItems =
     filter === "pending"
-      ? enriched.filter((e) => e.bucket === "pending")
+      ? scopedEnriched.filter((e) => e.bucket === "pending")
       : filter === "ended"
-        ? enriched.filter((e) => e.bucket === "ended")
-        : enriched;
+        ? scopedEnriched.filter((e) => e.bucket === "ended")
+        : scopedEnriched;
 
   return (
     <AdminShell
@@ -520,12 +542,12 @@ export default async function AdminJobsPage({
 
       <div className="ops-chips">
         {FILTER_TABS.map((tab) => {
-          const href =
-            tab.id === "timeline"
-              ? searchParams.q
-                ? `/admin/jobs?q=${encodeURIComponent(searchParams.q)}`
-                : "/admin/jobs"
-              : `/admin/jobs?filter=${tab.id}${searchParams.q ? `&q=${encodeURIComponent(searchParams.q)}` : ""}`;
+          const params = new URLSearchParams();
+          if (tab.id !== "timeline") params.set("filter", tab.id);
+          if (serviceFilter !== "all") params.set("service", serviceFilter);
+          if (searchParams.q) params.set("q", searchParams.q);
+          const qs = params.toString();
+          const href = qs ? `/admin/jobs?${qs}` : "/admin/jobs";
           return (
             <Link
               key={tab.id}
@@ -540,8 +562,37 @@ export default async function AdminJobsPage({
         })}
       </div>
 
+      <div className="ops-chips" style={{ marginTop: 8 }}>
+        {(
+          [
+            { id: "all", label: "All Services", count: serviceCounts.all },
+            { id: "routine", label: "Routine Cleaning", count: serviceCounts.routine },
+            { id: "deep", label: "Deep & Post-Construction", count: serviceCounts.deep },
+          ] as const
+        ).map((st) => {
+          const params = new URLSearchParams();
+          if (filter !== "timeline") params.set("filter", filter);
+          if (st.id !== "all") params.set("service", st.id);
+          if (searchParams.q) params.set("q", searchParams.q);
+          const qs = params.toString();
+          const href = qs ? `/admin/jobs?${qs}` : "/admin/jobs";
+          return (
+            <Link
+              key={st.id}
+              href={href}
+              prefetch={true}
+              className={`ops-chip ${serviceFilter === st.id ? "is-active" : ""}`}
+            >
+              <span>{st.label}</span>
+              <span className="ops-chip-count">{st.count}</span>
+            </Link>
+          );
+        })}
+      </div>
+
       <form className="filters" method="get">
         {filter !== "timeline" && <input type="hidden" name="filter" value={filter} />}
+        {serviceFilter !== "all" && <input type="hidden" name="service" value={serviceFilter} />}
         <input
           name="q"
           placeholder="Search invoice #, client, or address…"
@@ -552,7 +603,13 @@ export default async function AdminJobsPage({
         </button>
         {searchParams.q && (
           <Link
-            href={filter !== "timeline" ? `/admin/jobs?filter=${filter}` : "/admin/jobs"}
+            href={(() => {
+              const params = new URLSearchParams();
+              if (filter !== "timeline") params.set("filter", filter);
+              if (serviceFilter !== "all") params.set("service", serviceFilter);
+              const qs = params.toString();
+              return qs ? `/admin/jobs?${qs}` : "/admin/jobs";
+            })()}
             className="btn-ghost"
             style={{ fontSize: 13 }}
           >

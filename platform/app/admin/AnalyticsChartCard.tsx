@@ -3,12 +3,13 @@
 import { useMemo, useState } from "react";
 import type { MonthlyAnalyticsPoint } from "@/domain/admin/monthly-analytics";
 
-type MetricKey = "revenue_profit" | "orders" | "supplies" | "pro_pay" | "onboarding";
+type MetricKey = "revenue_profit" | "service_split" | "orders" | "supplies" | "pro_pay" | "onboarding";
 type RangeKey = "6m" | "12m";
 type ChartMode = "swoosh" | "bars";
 
 const METRIC_TABS: Array<{ key: MetricKey; label: string }> = [
   { key: "revenue_profit", label: "Revenue & Profit" },
+  { key: "service_split", label: "Routine vs Deep/Post-Con" },
   { key: "orders", label: "Orders" },
   { key: "supplies", label: "Supplies" },
   { key: "pro_pay", label: "Cleanse Pro Pay" },
@@ -71,6 +72,20 @@ export default function AnalyticsChartCard({
           values: visible.map((m) => ({
             primary: m.netProfitNaira,
             secondary: m.revenueNaira,
+          })),
+        };
+      case "service_split":
+        return {
+          title: "Routine vs Deep & Post-Construction (Paid)",
+          swooshWord: "Service Split",
+          isCurrency: true,
+          primaryLabel: "Routine (Paid)",
+          primaryColor: "#7CFC00",
+          secondaryLabel: "Deep & Post-Con (Paid)",
+          secondaryColor: "#B5BCFF",
+          values: visible.map((m) => ({
+            primary: m.routineRevenueNaira,
+            secondary: m.deepRevenueNaira,
           })),
         };
       case "orders":
@@ -302,8 +317,9 @@ export default function AnalyticsChartCard({
                   </span>
                 )}
                 <span className="ops-focus-meta">
-                  {activePoint.ordersCount} order{activePoint.ordersCount === 1 ? "" : "s"} ·{" "}
-                  {activePoint.onboardingsCount} onboarded
+                  {metric === "service_split"
+                    ? `${activePoint.routineOrdersCount} routine · ${activePoint.deepOrdersCount} deep/post-con`
+                    : `${activePoint.ordersCount} order${activePoint.ordersCount === 1 ? "" : "s"} · ${activePoint.onboardingsCount} onboarded`}
                 </span>
               </div>
             </div>

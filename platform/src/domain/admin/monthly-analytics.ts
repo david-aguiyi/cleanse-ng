@@ -6,6 +6,12 @@ export interface MonthlyAnalyticsPoint {
   revenueNaira: number;
   toBeBalancedNaira: number;
   netProfitNaira: number;
+  routineRevenueNaira: number;
+  routineProfitNaira: number;
+  routineOrdersCount: number;
+  deepRevenueNaira: number;
+  deepProfitNaira: number;
+  deepOrdersCount: number;
   suppliesNaira: number;
   cleanerPaidNaira: number;
   cleanerOwedNaira: number;
@@ -62,6 +68,8 @@ export function buildMonthlyAnalytics(input: {
     balanceDueNaira?: number;
     netProfitNaira: number;
     suppliesTotalNaira?: number;
+    serviceCategory?: "ROUTINE" | "DEEP_POST_CONSTRUCTION";
+    suppliesIsFixed?: boolean;
   }>;
   suppliesExpenses?: Array<{
     month_key?: string | null;
@@ -98,6 +106,12 @@ export function buildMonthlyAnalytics(input: {
         revenueNaira: 0,
         toBeBalancedNaira: 0,
         netProfitNaira: 0,
+        routineRevenueNaira: 0,
+        routineProfitNaira: 0,
+        routineOrdersCount: 0,
+        deepRevenueNaira: 0,
+        deepProfitNaira: 0,
+        deepOrdersCount: 0,
         suppliesNaira: 0,
         cleanerPaidNaira: 0,
         cleanerOwedNaira: 0,
@@ -113,10 +127,25 @@ export function buildMonthlyAnalytics(input: {
     const key = toMonthKey(o.monthKey);
     if (!key) continue;
     const b = ensure(key);
+    const rev = Math.round(o.revenueNaira || 0);
+    const net = Math.round(o.netProfitNaira || 0);
+    const isRoutine =
+      o.serviceCategory != null
+        ? o.serviceCategory === "ROUTINE"
+        : o.suppliesIsFixed !== false;
     b.ordersCount += 1;
-    b.revenueNaira += Math.round(o.revenueNaira || 0);
+    b.revenueNaira += rev;
     b.toBeBalancedNaira += Math.max(0, Math.round(o.balanceDueNaira || 0));
-    b.netProfitNaira += Math.round(o.netProfitNaira || 0);
+    b.netProfitNaira += net;
+    if (isRoutine) {
+      b.routineOrdersCount += 1;
+      b.routineRevenueNaira += rev;
+      b.routineProfitNaira += net;
+    } else {
+      b.deepOrdersCount += 1;
+      b.deepRevenueNaira += rev;
+      b.deepProfitNaira += net;
+    }
     // If pooled suppliesExpenses is not provided, fall back to per-order supplies.
     if (!input.suppliesExpenses) {
       b.suppliesNaira += Math.round(o.suppliesTotalNaira || 0);

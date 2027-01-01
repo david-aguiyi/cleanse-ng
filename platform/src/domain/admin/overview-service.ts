@@ -15,8 +15,10 @@ import {
   computeClientPaymentBreakdown,
   computeOrderMargin,
   extractStoredPaymentStatus,
+  getServiceCategory,
   isRegularCleaningService,
   type ClientPaymentStatus,
+  type ServiceCategory,
   type SuppliesStatus,
 } from "@/domain/job/pricing";
 import { summarizeMonthlyPayouts } from "@/domain/payout/payout-summary";
@@ -84,6 +86,7 @@ export interface OrderFinancialRow {
   clientName: string;
   clientArea: string;
   serviceName: string;
+  serviceCategory: ServiceCategory;
   propertyBedrooms: number;
   billing: string;
   sessionsCount: number;
@@ -657,6 +660,7 @@ async function loadAdminOverviewData(): Promise<AdminOverviewData> {
         clientName: j.client_name || "Unnamed Client",
         clientArea: j.client_area || "Ibadan",
         serviceName: String(j.service_name || "Residential Home Cleaning"),
+        serviceCategory: getServiceCategory(j.service_name, suppliesIsFixed),
         propertyBedrooms: Math.max(1, Number(j.property_bedrooms || 1)),
         billing: String(j.billing || "monthly"),
         sessionsCount,

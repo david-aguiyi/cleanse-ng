@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { getAdminContext } from "@/auth/admin";
 import { getAdminNavCounts } from "@/domain/admin/overview-service";
 import { listInvoiceJobs } from "@/domain/job/invoice-job-service";
-import { JOB_STATUSES } from "@/domain/job/pricing";
+import { getServiceCategory, JOB_STATUSES } from "@/domain/job/pricing";
 import AdminShell from "../_components/AdminShell";
 import StatusBadge from "../_components/StatusBadge";
 import { humanJobStatus, nairaAmount, shortDate } from "../format";
@@ -22,15 +22,24 @@ const JOB_FILTER_TABS: Array<{ id: string; label: string }> = [
   { id: "TERMINATED", label: "Terminated" },
 ];
 
+const SERVICE_TABS: Array<{ id: "ALL" | "ROUTINE" | "DEEP"; label: string }> = [
+  { id: "ALL", label: "All Services" },
+  { id: "ROUTINE", label: "Routine Cleaning" },
+  { id: "DEEP", label: "Deep & Post-Construction" },
+];
+
 export default async function AdminInvoices({
   searchParams,
 }: {
-  searchParams: { status?: string; q?: string };
+  searchParams: { status?: string; q?: string; service?: string };
 }) {
   const admin = await getAdminContext();
   if (!admin) redirect("/admin/login?next=/admin/invoices");
 
   const rawFilter = String(searchParams.status ?? "ALL").toUpperCase();
+  const rawService = String(searchParams.service ?? "ALL").toUpperCase();
+  const serviceFilter: "ALL" | "ROUTINE" | "DEEP" =
+    rawService === "ROUTINE" ? "ROUTINE" : rawService === "DEEP" ? "DEEP" : "ALL";
   const isCustomNeedsPro = rawFilter === "NEEDS_PRO";
   const isCustomBalanceDue = rawFilter === "BALANCE_DUE";
   const dbStatusFilter =
@@ -51,7 +60,7 @@ export default async function AdminInvoices({
     getAdminNavCounts(),
   ]);
 
-  const visibleJobs = isCustomNeedsPro
+  const statusFiltered = isCustomNeedsPro
     ? jobs.filter((j) => j.status === "ACTIVE" && j.cleaners.length === 0)
     : isCustomBalanceDue
       ? jobs.filter(
@@ -61,6 +70,14 @@ export default async function AdminInvoices({
             j.status !== "TERMINATED"
         )
       : jobs;
+
+  const visibleJobs =
+    serviceFilter === "ALL"
+      ? statusFiltered
+      : statusFiltered.filter((j) => {
+          const cat = getServiceCategory(j.service_name);
+          return serviceFilter === "ROUTINE" ? cat === "ROUTINE" : cat === "DEEP_POST_CONSTRUCTION";
+        });
 
   const activeCount = visibleJobs.filter((j) => j.status === "ACTIVE").length;
   const needsProCount = visibleJobs.filter((j) => j.status === "ACTIVE" && j.cleaners.length === 0).length;
@@ -124,12 +141,12 @@ export default async function AdminInvoices({
       <div className="ops-chips">
         {JOB_FILTER_TABS.map((tab) => {
           const isCurrent = rawFilter === tab.id;
-          const href =
-            tab.id === "ALL"
-              ? search
-                ? `/admin/invoices?q=${encodeURIComponent(search)}`
-                : "/admin/invoices"
-              : `/admin/invoices?status=${tab.id}${search ? `&q=${encodeURIComponent(search)}` : ""}`;
+          const params = new URLSearchParams();
+          if (tab.id !== "ALL") params.set("status", tab.id);
+          if (serviceFilter !== "ALL") params.set("service", serviceFilter);
+          if (search) params.set("q", search);
+          const qs = params.toString();
+          const href = qs ? `/admin/invoices?${qs}` : "/admin/invoices";
           return (
             <Link key={tab.id} href={href} prefetch={true} className={`ops-chip ${isCurrent ? "is-active" : ""}`}>
               <span>{tab.label}</span>
@@ -138,8 +155,26 @@ export default async function AdminInvoices({
         })}
       </div>
 
+      <div className="ops-chips" style={{ marginTop: 8 }}>
+        {SERVICE_TABS.map((st) => {
+          const isCurrent = serviceFilter === st.id;
+          const params = new URLSearchParams();
+          if (rawFilter !== "ALL") params.set("status", rawFilter);
+          if (st.id !== "ALL") params.set("service", st.id);
+          if (search) params.set("q", search);
+          const qs = params.toString();
+          const href = qs ? `/admin/invoices?${qs}` : "/admin/invoices";
+          return (
+            <Link key={st.id} href={href} prefetch={true} className={`ops-chip ${isCurrent ? "is-active" : ""}`}>
+              <span>{st.label}</span>
+            </Link>
+          );
+        })}
+      </div>
+
       <form className="filters" method="get">
         {rawFilter !== "ALL" && <input type="hidden" name="status" value={rawFilter} />}
+        {serviceFilter !== "ALL" && <input type="hidden" name="service" value={serviceFilter} />}
         <input
           type="search"
           name="q"
@@ -151,7 +186,13 @@ export default async function AdminInvoices({
         </button>
         {search && (
           <Link
-            href={rawFilter !== "ALL" ? `/admin/invoices?status=${rawFilter}` : "/admin/invoices"}
+            href={(() => {
+              const params = new URLSearchParams();
+              if (rawFilter !== "ALL") params.set("status", rawFilter);
+              if (serviceFilter !== "ALL") params.set("service", serviceFilter);
+              const qs = params.toString();
+              return qs ? `/admin/invoices?${qs}` : "/admin/invoices";
+            })()}
             className="btn-ghost"
             style={{ fontSize: 13 }}
           >

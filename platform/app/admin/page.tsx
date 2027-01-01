@@ -96,6 +96,24 @@ export default async function AdminOverviewPage() {
               ? ` · Transport: ${nairaAmount(headlineFin.transportSupportNaira)}`
               : ""}
           </span>
+          <span className="ops-kpi-sub" style={{ marginTop: 2 }}>
+            Routine:{" "}
+            <strong>
+              {nairaAmount(
+                orderFinancials
+                  .filter((o) => o.serviceCategory === "ROUTINE")
+                  .reduce((s, o) => s + o.revenueNaira, 0)
+              )}
+            </strong>{" "}
+            · Deep/Post-Con:{" "}
+            <strong>
+              {nairaAmount(
+                orderFinancials
+                  .filter((o) => o.serviceCategory === "DEEP_POST_CONSTRUCTION")
+                  .reduce((s, o) => s + o.revenueNaira, 0)
+              )}
+            </strong>
+          </span>
         </Link>
 
         <Link
